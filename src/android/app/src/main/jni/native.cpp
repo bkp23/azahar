@@ -449,8 +449,9 @@ static Core::System::ResultStatus RunCitra(const std::string& filepath) {
                     // Frontend requests us to abort, return a shutdown request.
                     return Core::System::ResultStatus::ShutdownRequested;
                 }
+                // Emulation may have been paused while the error dialog was shown.
                 handler = InputManager::NDKMotionHandler();
-                if (handler) {
+                if (handler && !pause_emulation) {
                     handler->EnableSensors();
                 }
             }
