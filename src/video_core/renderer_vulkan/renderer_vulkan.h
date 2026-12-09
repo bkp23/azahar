@@ -48,7 +48,6 @@ namespace Vulkan {
 struct TextureInfo {
     u32 width;
     u32 height;
-    Pica::PixelFormat format;
     vk::Image image;
     vk::ImageView image_view;
     VmaAllocation allocation;
@@ -142,8 +141,7 @@ private:
     /// A pipeline that draws a screen with that fragment shader. Null where the driver cannot
     /// make it.
     vk::Pipeline BuildPresentPipeline(vk::ShaderModule fragment_shader, bool blends) const;
-    void ConfigureFramebufferTexture(TextureInfo& texture,
-                                     const Pica::FramebufferConfig& framebuffer);
+    void CreateScreenTextures();
     void ConfigureRenderPipeline();
     /// Tells the rasterizer which shape the top screen is shown in, for the game's picture to be
     /// drawn for it (Pica::PicaCore::WideScales)
