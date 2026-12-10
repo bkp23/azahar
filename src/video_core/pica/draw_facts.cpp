@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -200,6 +201,11 @@ bool PicaCore::SmallDrawBox(bool is_indexed, DrawBox& box, bool apply_wide) {
     f32 right = -1.f;
     f32 bottom = 1.f;
     f32 top = -1.f;
+    f32 max_abs_ndc = 0.f;
+    f32 min_w = std::numeric_limits<f32>::max();
+    f32 max_w = 0.f;
+    f32 min_z = std::numeric_limits<f32>::max();
+    f32 max_z = std::numeric_limits<f32>::lowest();
     for (u32 index = 0; index < count; ++index) {
         const u32 vertex = is_indexed
                                ? (index_u16 ? index_address_16[index] : index_address_8[index])
@@ -219,15 +225,21 @@ bool PicaCore::SmallDrawBox(bool is_indexed, DrawBox& box, bool apply_wide) {
         const f32 w = shaded.pos.w.ToFloat32();
         const f32 x = shaded.pos.x.ToFloat32() / w;
         const f32 y = shaded.pos.y.ToFloat32() / w;
-        if (!(w > 0.f) || !std::isfinite(x) || !std::isfinite(y)) {
+        const f32 z = shaded.pos.z.ToFloat32() / w;
+        if (!(w > 0.f) || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
             return false;
         }
         left = std::min(left, std::clamp(x, -1.f, 1.f));
         right = std::max(right, std::clamp(x, -1.f, 1.f));
         bottom = std::min(bottom, std::clamp(y, -1.f, 1.f));
         top = std::max(top, std::clamp(y, -1.f, 1.f));
+        max_abs_ndc = std::max({max_abs_ndc, std::abs(x), std::abs(y)});
+        min_w = std::min(min_w, w);
+        max_w = std::max(max_w, w);
+        min_z = std::min(min_z, z);
+        max_z = std::max(max_z, z);
     }
-    box = DrawBox{left, right, bottom, top};
+    box = DrawBox{left, right, bottom, top, max_abs_ndc, min_w, max_w, min_z, max_z};
     return true;
 }
 
