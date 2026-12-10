@@ -121,6 +121,11 @@ public:
     /// Whether the buffer of these parameters is a small blur target kept at native 1x scale
     bool IsNativeScaleBlurTarget(const SurfaceParams& params) const;
 
+    /// Whether rendering is currently upscaled above native 1x resolution
+    [[nodiscard]] bool IsUpscaled() const noexcept {
+        return !resolution_scale_factor.IsNative();
+    }
+
     /// Perform hardware accelerated memory fill according to the provided configuration
     bool AccelerateFill(const Pica::MemoryFillConfig& config);
 

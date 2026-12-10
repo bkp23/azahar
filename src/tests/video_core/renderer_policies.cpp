@@ -12,6 +12,7 @@
 #include "video_core/heuristics/pacing_policy.h"
 #include "video_core/heuristics/resolution_policy.h"
 #include "video_core/heuristics/scale_policy.h"
+#include "video_core/heuristics/subpixel_cull_policy.h"
 #include "video_core/liveness/column_use.h"
 #include "video_core/liveness/memory_ranges.h"
 #include "video_core/pica/shader_setup.h"
@@ -1195,6 +1196,67 @@ TEST_CASE("BlurTargetPolicy tracks native-scale blur buffers, depth opt-out, exp
 
         policy.Reset();
         CHECK(policy.Empty());
+    }
+}
+
+TEST_CASE("SubpixelCullPolicy culls flat 2D triangles missing 1x pixel centers and guards boundaries",
+          "[video_core]") {
+    using Policy = VideoCore::SubpixelCullPolicy;
+
+    SECTION("Ridge Racer draw 130: keeps visible HUD quad and culls collapsed 0.5px banner") {
+        const std::array<f32, 12> px = {
+            47.f,   23.f,   47.f,   47.f,   23.f,   23.f,
+            130.25f, 129.75f, 130.25f, 130.25f, 129.75f, 129.75f,
+        };
+        const std::array<f32, 12> py = {
+            400.f, 400.f, 288.f, 288.f, 400.f, 288.f,
+            372.f, 372.f, 28.f,  28.f,  372.f, 28.f,
+        };
+        const std::array<f32, 12> w = {
+            1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f,
+        };
+
+        const auto d = Policy::EvaluateTriangleList(px, py, w);
+        CHECK(d.any_culled);
+        CHECK_FALSE(d.all_culled);
+        CHECK(d.culled_triangle_mask == 0b1100ULL);
+        CHECK(d.kept_vertex_count == 6);
+    }
+
+    SECTION("All-culled single quad sets all_culled on either X or Y collapse") {
+        const std::array<f32, 6> px = {130.25f, 129.75f, 130.25f, 130.25f, 129.75f, 129.75f};
+        const std::array<f32, 6> py = {372.f, 372.f, 28.f, 28.f, 372.f, 28.f};
+        const std::array<f32, 6> w = {1.f, 1.f, 1.f, 1.f, 1.f, 1.f};
+        const auto dx = Policy::EvaluateTriangleList(px, py, w);
+        CHECK(dx.any_culled);
+        CHECK(dx.all_culled);
+        CHECK(dx.kept_vertex_count == 0);
+
+        // Swap X and Y: vertical collapsed strip [199.75, 200.25]
+        const auto dy = Policy::EvaluateTriangleList(py, px, w);
+        CHECK(dy.any_culled);
+        CHECK(dy.all_culled);
+    }
+
+    SECTION("Preserves intervals touching or straddling any 1x half-integer pixel center") {
+        CHECK(Policy::AxisMissesNativePixelCenters(129.75f, 130.25f));
+        CHECK(Policy::AxisMissesNativePixelCenters(0.0f, 0.4f));
+        CHECK_FALSE(Policy::AxisMissesNativePixelCenters(129.5f, 130.0f));
+        CHECK_FALSE(Policy::AxisMissesNativePixelCenters(130.0f, 130.5f));
+        CHECK_FALSE(Policy::AxisMissesNativePixelCenters(129.0f, 130.0f));
+        CHECK_FALSE(Policy::AxisMissesNativePixelCenters(129.4f, 129.6f));
+    }
+
+    SECTION("Rejects perspective draws (varying w) and malformed inputs") {
+        const std::array<f32, 3> px = {130.25f, 129.75f, 130.25f};
+        const std::array<f32, 3> py = {372.f, 372.f, 28.f};
+        const std::array<f32, 3> varying_w = {1.f, 1.f, 2.f};
+        const auto d = Policy::EvaluateTriangleList(px, py, varying_w);
+        CHECK_FALSE(d.any_culled);
+        CHECK_FALSE(d.all_culled);
+
+        const std::array<f32, 3> bad_w = {0.f, 0.f, 0.f};
+        CHECK_FALSE(Policy::EvaluateTriangleList(px, py, bad_w).any_culled);
     }
 }
 

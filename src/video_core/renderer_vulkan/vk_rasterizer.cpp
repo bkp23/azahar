@@ -756,6 +756,10 @@ bool RasterizerVulkan::AccelerateDrawBatch(bool is_indexed) {
 }
 
 bool RasterizerVulkan::AccelerateDrawBatch(bool is_indexed, const VideoCore::DrawHints& hints) {
+    if (hints.subpixel_all_culled) {
+        CITRA_FRAME_DUMP("  vk draw culled: all flat 2D triangles miss 1x pixel centers");
+        return true;
+    }
     if (hints.texel_step_units != 0) {
         if (hints.native_blur_target) {
             NoteNativeBlurTarget(hints.texel_step_units);
@@ -831,8 +835,20 @@ bool RasterizerVulkan::AccelerateDrawBatch(bool is_indexed, const VideoCore::Dra
     return drawn;
 }
 
-bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
-    if (is_indexed) {
+bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed, u64 culled_triangle_mask) {
+    u32 draw_vertex_count = regs.pipeline.num_vertices;
+    bool draw_indexed = is_indexed;
+    s32 draw_vertex_offset = -static_cast<s32>(vertex_info.vs_input_index_min);
+    if (culled_triangle_mask != 0) {
+        draw_vertex_count = SetupFilteredIndexArray(is_indexed, culled_triangle_mask);
+        if (draw_vertex_count == 0) {
+            return true;
+        }
+        draw_indexed = true;
+        if (!is_indexed) {
+            draw_vertex_offset = 0;
+        }
+    } else if (is_indexed) {
         SetupIndexArray();
     }
 
@@ -918,12 +934,12 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
     draw.bindings = stood_in ? stand_in_bindings : pipeline_cache.CurrentBindings();
     draw.accelerated = true;
     draw.params = {
-        .vertex_count = regs.pipeline.num_vertices,
-        .vertex_offset = -static_cast<s32>(vertex_info.vs_input_index_min),
+        .vertex_count = draw_vertex_count,
+        .vertex_offset = draw_vertex_offset,
         .binding_count = pipeline_info.state.vertex_layout.binding_count,
         .bindings = binding_offsets,
         .in_guest_memory = bindings_in_guest_memory,
-        .is_indexed = is_indexed,
+        .is_indexed = draw_indexed,
     };
     draw.index = index_binding;
     draw.reads_target = own_pixel != 0;
@@ -1075,6 +1091,61 @@ void RasterizerVulkan::SetupIndexArray() {
 
     stream_buffer.Commit(index_buffer_size);
     index_binding = {stream_buffer.Handle(), static_cast<u32>(index_offset), index_type};
+}
+
+u32 RasterizerVulkan::SetupFilteredIndexArray(bool is_indexed, u64 culled_triangle_mask) {
+    const u32 num_triangles = regs.pipeline.num_vertices / 3;
+    u32 kept_triangles = 0;
+    for (u32 tri = 0; tri < num_triangles; ++tri) {
+        if (((culled_triangle_mask >> tri) & 1) == 0) {
+            kept_triangles++;
+        }
+    }
+    if (kept_triangles == 0) {
+        return 0;
+    }
+
+    const u32 kept_vertices = kept_triangles * 3;
+    const u32 index_buffer_size = kept_vertices * sizeof(u16);
+    auto [index_ptr, index_offset, _] = stream_buffer.Map(index_buffer_size, sizeof(u16));
+    u16* out = reinterpret_cast<u16*>(index_ptr);
+
+    if (is_indexed) {
+        const bool index_u8 = regs.pipeline.index_array.format == 0;
+        const u32 src_bytes = regs.pipeline.num_vertices * (index_u8 ? 1 : 2);
+        const PAddr index_addr = regs.pipeline.vertex_attributes.GetPhysicalBaseAddress() +
+                                 regs.pipeline.index_array.offset;
+        const u8* index_data = memory.GpuRead(index_addr, src_bytes);
+        memory.NoteGpuReference(index_addr, src_bytes, Memory::GpuReference::IndexData);
+        const u16* index_data_16 = reinterpret_cast<const u16*>(index_data);
+        for (u32 tri = 0; tri < num_triangles; ++tri) {
+            if (((culled_triangle_mask >> tri) & 1) != 0) {
+                continue;
+            }
+            const u32 base = tri * 3;
+            for (u32 k = 0; k < 3; ++k) {
+                *out++ = index_u8 ? static_cast<u16>(index_data[base + k]) : index_data_16[base + k];
+            }
+        }
+    } else {
+        const u32 base_offset = regs.pipeline.vertex_offset - vertex_info.vs_input_index_min;
+        for (u32 tri = 0; tri < num_triangles; ++tri) {
+            if (((culled_triangle_mask >> tri) & 1) != 0) {
+                continue;
+            }
+            const u32 base = base_offset + tri * 3;
+            for (u32 k = 0; k < 3; ++k) {
+                *out++ = static_cast<u16>(base + k);
+            }
+        }
+    }
+
+    stream_buffer.Commit(index_buffer_size);
+    index_binding = {stream_buffer.Handle(), static_cast<u32>(index_offset),
+                     vk::IndexType::eUint16};
+    CITRA_FRAME_DUMP("  vk sub-pixel flat cull: kept {}/{} triangles", kept_triangles,
+                     num_triangles);
+    return kept_vertices;
 }
 
 void RasterizerVulkan::DrawTriangles() {
@@ -1722,7 +1793,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
     bool succeeded = true;
     draw_recorded = false;
     if (accelerate) {
-        succeeded = AccelerateDrawBatchInternal(is_indexed);
+        succeeded = AccelerateDrawBatchInternal(is_indexed, hints.subpixel_cull_mask);
     } else {
         const u32 vertex_count = static_cast<u32>(vertex_batch.size());
         const u32 vertex_size = vertex_count * sizeof(HardwareVertex);

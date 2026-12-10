@@ -1464,6 +1464,69 @@ u32 PicaCore::MultiDrawTexelStepUnits(bool is_indexed) {
     return blur_tap_detector.NoteDraw(draw) ? (1u << active_unit) : 0;
 }
 
+VideoCore::SubpixelCullPolicy::Decision PicaCore::SubpixelCullFlatDraw(bool is_indexed) {
+    using Policy = VideoCore::SubpixelCullPolicy;
+    using Thresholds = Policy::Thresholds;
+    const auto& pipeline = regs.internal.pipeline;
+    const auto& framebuffer = regs.internal.framebuffer;
+    const auto& rasterizer = regs.internal.rasterizer;
+    const u32 count = pipeline.num_vertices;
+    const auto topology = pipeline.triangle_topology.Value();
+
+    if (pipeline.use_gs != PipelineRegs::UseGS::No || !primitive_assembler.IsEmpty() ||
+        (topology != PipelineRegs::TriangleTopology::List &&
+         topology != PipelineRegs::TriangleTopology::Shader) ||
+        count < 3 || count > Thresholds::MAX_VERTICES || (count % 3) != 0 ||
+        regs.internal.lighting.disable == 0 || framebuffer.output_merger.depth_test_enable != 0 ||
+        framebuffer.IsShadowRendering()) {
+        return {};
+    }
+
+    const PAddr base_address = pipeline.vertex_attributes.GetPhysicalBaseAddress();
+    const auto& index_info = pipeline.index_array;
+    const u8* index_address_8 =
+        is_indexed ? memory.GpuRead(base_address + index_info.offset,
+                                    count * (index_info.format != 0 ? 2 : 1))
+                   : nullptr;
+    if (is_indexed && index_address_8 == nullptr) {
+        return {};
+    }
+    const u16* index_address_16 = reinterpret_cast<const u16*>(index_address_8);
+    const bool index_u16 = index_info.format != 0;
+    const VertexLoader loader(memory, pipeline);
+    ShaderUnit shader_unit;
+    ShaderEngine& engine = EngineForFewVertices();
+    const f32 half_width = f24::FromRaw(rasterizer.viewport_size_x).ToFloat32();
+    const f32 half_height = f24::FromRaw(rasterizer.viewport_size_y).ToFloat32();
+    const f32 corner_x = static_cast<f32>(rasterizer.viewport_corner.x);
+    const f32 corner_y = static_cast<f32>(rasterizer.viewport_corner.y);
+
+    std::array<f32, Thresholds::MAX_VERTICES> px{};
+    std::array<f32, Thresholds::MAX_VERTICES> py{};
+    std::array<f32, Thresholds::MAX_VERTICES> w{};
+    for (u32 index = 0; index < count; ++index) {
+        const u32 vertex = is_indexed
+                               ? (index_u16 ? index_address_16[index] : index_address_8[index])
+                               : (index + pipeline.vertex_offset);
+        AttributeBuffer input;
+        loader.LoadVertex(base_address, index, vertex, input, input_default_attributes);
+        shader_unit.LoadInput(regs.internal.vs, input);
+        engine.Run(vs_setup, shader_unit);
+        AttributeBuffer output;
+        shader_unit.WriteOutput(regs.internal.vs, output);
+        const OutputVertex shaded{rasterizer, output};
+        const f32 vw = shaded.pos.w.ToFloat32();
+        if (!(vw > 0.f)) {
+            return {};
+        }
+        w[index] = vw;
+        px[index] = (shaded.pos.x.ToFloat32() / vw + 1.f) * half_width + corner_x;
+        py[index] = (shaded.pos.y.ToFloat32() / vw + 1.f) * half_height + corner_y;
+    }
+
+    return Policy::EvaluateTriangleList({px.data(), count}, {py.data(), count}, {w.data(), count});
+}
+
 bool PicaCore::TexelBoundsOfDraw(bool is_indexed, VideoCore::DrawTexelBounds& bounds) {
     const auto [first, last] = rasterizer->MemoryWithPartsLeftBehind();
     if (first == last) [[likely]] {

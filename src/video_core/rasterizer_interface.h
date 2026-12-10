@@ -56,6 +56,8 @@ struct DrawHints {
     u32 own_pixel_units{};
     u32 texel_step_units{};
     bool native_blur_target{};
+    bool subpixel_all_culled{};
+    u64 subpixel_cull_mask{};
     std::optional<std::array<u8, 4>> vertex_colour;
     std::optional<float> vertex_depth;
     const DrawTexelBounds* texel_bounds{};
@@ -98,6 +100,11 @@ public:
 
     /// Removes as much state as possible from the rasterizer in preparation for a save/load state
     virtual void ClearAll(bool flush) = 0;
+
+    /// Returns true if the rasterizer is currently rendering above native 1x resolution.
+    [[nodiscard]] virtual bool IsUpscaled() const {
+        return false;
+    }
 
     /// Resets learned renderer heuristics (depth-first trials, target-use history, draw sites)
     /// when loading state, switching titles, or recreating the renderer (Phase 2 A-2).
