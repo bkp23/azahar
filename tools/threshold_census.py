@@ -15,6 +15,7 @@ DEFAULT_PATHS = [
     "src/video_core/work_rules/repeated_eye_rule.h",
     "src/video_core/work_rules/repeated_run_rule.h",
     "src/video_core/work_rules/twin_pass_rule.h",
+    "src/video_core/heuristics/blur_target_policy.h",
     "src/video_core/heuristics/downscaled_target_policy.h",
     "src/video_core/heuristics/late_readback_policy.h",
     "src/video_core/heuristics/pacing_policy.h",

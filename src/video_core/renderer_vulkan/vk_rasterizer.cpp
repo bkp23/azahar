@@ -757,7 +757,11 @@ bool RasterizerVulkan::AccelerateDrawBatch(bool is_indexed) {
 
 bool RasterizerVulkan::AccelerateDrawBatch(bool is_indexed, const VideoCore::DrawHints& hints) {
     if (hints.texel_step_units != 0) {
-        NoteTexelSteppedUnits(hints.texel_step_units);
+        if (hints.native_blur_target) {
+            NoteNativeBlurTarget(hints.texel_step_units);
+        } else {
+            NoteTexelSteppedUnits(hints.texel_step_units);
+        }
     }
     if (regs.pipeline.use_gs != Pica::PipelineRegs::UseGS::No) {
         if (regs.pipeline.gs_config.mode != Pica::PipelineRegs::GSMode::Point) {
@@ -1110,6 +1114,21 @@ void RasterizerVulkan::NoteTexelSteppedUnits(u32 units) {
         if (((units >> unit) & 1) != 0) {
             const auto& config = textures[unit].config;
             res_cache.NoteTexelStepped(config.GetPhysicalAddress(), config.width, config.height);
+        }
+    }
+}
+
+void RasterizerVulkan::NoteNativeBlurTarget(u32 units) {
+    const auto& fb = regs.framebuffer.framebuffer;
+    const PAddr dst_addr = fb.GetColorBufferPhysicalAddress();
+    const u32 dst_w = fb.GetWidth();
+    const u32 dst_h = fb.GetHeight();
+    const auto textures = regs.texturing.GetTextures();
+    for (u32 unit = 0; unit < textures.size(); unit++) {
+        if (((units >> unit) & 1) != 0) {
+            const auto& config = textures[unit].config;
+            res_cache.NoteNativeBlurTarget(config.GetPhysicalAddress(), config.width, config.height,
+                                           dst_addr, dst_w, dst_h);
         }
     }
 }
@@ -1821,13 +1840,20 @@ void RasterizerVulkan::SyncTextureUnits(const Framebuffer* framebuffer,
     own_pixel = 0;
     draw_reads.clear();
     // (The image a surface is in when the draw samples it; a cube's faces are not gathered)
-    const auto reads = [this](const Surface& surface) {
+    const auto reads_image = [this](vk::Image image) {
         if (draw_reads.size() == draw_reads.capacity()) {
             draw_reads_known = false;
         } else {
-            draw_reads.push_back(surface.RawImage());
+            draw_reads.push_back(image);
         }
     };
+    const auto reads = [&reads_image](const Surface& surface) { reads_image(surface.RawImage()); };
+    const bool native_blur_dst =
+        framebuffer->color_id && [&] {
+            const Surface& color_target = res_cache.GetSurface(framebuffer->color_id);
+            return color_target.res_scale.IsNative() &&
+                   res_cache.IsNativeScaleBlurTarget(color_target);
+        }();
 
     // What each binding of the set is to hold is gathered first. Most draws ask for what the
     // draw before them had, and then that draw's set is used again instead of a new one being
@@ -1977,6 +2003,26 @@ void RasterizerVulkan::SyncTextureUnits(const Framebuffer* framebuffer,
             // Another unit samples the colour target as well
             texture_view = swapped_sample_view;
         } else if (surface_view != color_view) {
+            using Filter = Pica::TexturingRegs::TextureConfig::TextureFilter;
+            const bool wants_averaged =
+                native_blur_dst && !surface.res_scale.IsNative() && surface.levels == 1 &&
+                surface.type == VideoCore::SurfaceType::Color && surface.sample_count == 1 &&
+                !surface.keeps_etc_blocks && texture.config.min_filter == Filter::Linear &&
+                instance.GetTraits(surface.pixel_format).blit_support;
+            if (wants_averaged) [[unlikely]] {
+                (void)surface.ImageView();
+                vk::Image averaged_image{};
+                texture_view = runtime.AveragedSampleView(surface, averaged_image);
+                const Common::Vec4f averaged_size{static_cast<f32>(surface.width),
+                                                  static_cast<f32>(surface.height), 0.f, 0.f};
+                if (fs_data.tex_size[texture_index] != averaged_size) {
+                    fs_data.tex_size[texture_index] = averaged_size;
+                    fs_data_dirty = true;
+                }
+                bind(texture_index, texture_view, sampler.Handle());
+                reads_image(averaged_image);
+                continue;
+            }
             if (surface.HasPartsLeftBehind() && texel_bounds != nullptr &&
                 texel_bounds->known[texture_index] &&
                 surface.addr == texture.config.GetPhysicalAddress() &&

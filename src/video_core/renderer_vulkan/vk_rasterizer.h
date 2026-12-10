@@ -125,6 +125,7 @@ private:
                           const VideoCore::DrawTexelBounds* texel_bounds);
 
     void NoteTexelSteppedUnits(u32 units);
+    void NoteNativeBlurTarget(u32 units);
 
     /// A bit for each texture unit of the draw whose surface has its rows from the top (an ETC1
     /// texture kept in its blocks), set by SyncTextureUnits for the fragment shader's choice

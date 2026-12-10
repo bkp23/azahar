@@ -55,6 +55,7 @@ struct DrawHints {
     bool resets_depth{};
     u32 own_pixel_units{};
     u32 texel_step_units{};
+    bool native_blur_target{};
     std::optional<std::array<u8, 4>> vertex_colour;
     std::optional<float> vertex_depth;
     const DrawTexelBounds* texel_bounds{};
