@@ -30,8 +30,8 @@
 #ifdef CITRA_NCE
 #include "core/arm/nce/arm_nce.h"
 #include "core/arm/nce/nce_session.h"
-#include "core/arm/nce/nce_support.h"
 #endif
+#include "core/arm/nce/nce_support.h"
 #if CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)
 #include "core/arm/dynarmic/arm_dynarmic.h"
 #endif
