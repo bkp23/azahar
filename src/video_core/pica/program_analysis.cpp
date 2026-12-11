@@ -522,10 +522,12 @@ const ProgramAnalysis::UniformsThatMatter* ProgramAnalysis::FloatUniformsThatMat
             const SwizzlePattern swizzle = {swizzles[instr.mad.operand_desc_id]};
             const bool inverted = opcode.EffectiveOpCode() == OpCode::Id::MADI;
             const Source s1 = source(instr.mad.GetSrc1(inverted), 0);
-            const Source s2 = source(instr.mad.GetSrc2(inverted),
-                                     inverted ? 0 : instr.mad.address_register_index);
-            const Source s3 = source(instr.mad.GetSrc3(inverted),
-                                     inverted ? instr.mad.address_register_index : 0);
+            const Source s2 =
+                source(instr.mad.GetSrc2(inverted),
+                       inverted ? 0u : static_cast<u32>(instr.mad.address_register_index));
+            const Source s3 =
+                source(instr.mad.GetSrc3(inverted),
+                       inverted ? static_cast<u32>(instr.mad.address_register_index) : 0u);
             const std::array<u32, 4> pick1 = {static_cast<u32>(swizzle.src1_selector_0.Value()),
                                               static_cast<u32>(swizzle.src1_selector_1.Value()),
                                               static_cast<u32>(swizzle.src1_selector_2.Value()),
@@ -558,10 +560,12 @@ const ProgramAnalysis::UniformsThatMatter* ProgramAnalysis::FloatUniformsThatMat
         }
         const SwizzlePattern swizzle = {swizzles[instr.common.operand_desc_id]};
         const bool inverted = (opcode.GetInfo().subtype & OpCode::Info::SrcInversed) != 0;
-        const Source s1 = source(instr.common.GetSrc1(inverted),
-                                 inverted ? 0 : instr.common.address_register_index);
-        const Source s2 = source(instr.common.GetSrc2(inverted),
-                                 inverted ? instr.common.address_register_index : 0);
+        const Source s1 =
+            source(instr.common.GetSrc1(inverted),
+                   inverted ? 0u : static_cast<u32>(instr.common.address_register_index));
+        const Source s2 =
+            source(instr.common.GetSrc2(inverted),
+                   inverted ? static_cast<u32>(instr.common.address_register_index) : 0u);
         const std::array<u32, 4> pick1 = {static_cast<u32>(swizzle.src1_selector_0.Value()),
                                           static_cast<u32>(swizzle.src1_selector_1.Value()),
                                           static_cast<u32>(swizzle.src1_selector_2.Value()),
