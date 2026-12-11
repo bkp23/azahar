@@ -4,5 +4,5 @@
          application id ends in .debug, see build.gradle.kts), so its name says which of the two it
          is. A build type's resources go before a flavor's: this takes the place of the vanilla
          flavor's name. -->
-    <string name="app_name" translatable="false">Azahar RF Debug</string>
+    <string name="app_name" translatable="false">Azahar-bp Debug</string>
 </resources>
