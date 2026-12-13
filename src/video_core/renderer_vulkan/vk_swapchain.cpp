@@ -90,6 +90,8 @@ void Swapchain::Create(u32 width_, u32 height_, vk::SurfaceKHR surface_, bool lo
     needs_recreation = false;
 
     Destroy();
+    // The new swapchain may have fewer images than the last one
+    frame_index = 0;
 
     // destroy the old surface if it wasn't already null
     if (old_surface && old_surface != surface) {
