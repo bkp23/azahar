@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Azahar-bp's own launcher icon: Azahar's flower with a green center and "BP" in its lower
+<!-- Azahar-bp's own launcher icon: Azahar's flower with a purple center and "BP" in its lower
      right, so it is told apart from Azahar and Azahar RF on the home screen. The splash screen
      keeps the flower as it is (@drawable/ic_citra). -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
