@@ -579,6 +579,7 @@ Result UninstallProgram(const FS::MediaType media_type, const u64 title_id);
 class Module final {
 public:
     explicit Module(Core::System& system);
+    Module(Core::System& system, Service::DeserializeTag);
     ~Module();
 
     class Interface : public ServiceFramework<Interface> {
@@ -1262,6 +1263,9 @@ public:
     }
 
     std::unique_ptr<BundleCIAHandler>& GetBundleCIAHandler() {
+        if (!bundle_cia_handler) {
+            bundle_cia_handler = std::make_unique<BundleCIAHandler>();
+        }
         return bundle_cia_handler;
     }
 
