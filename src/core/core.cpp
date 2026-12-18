@@ -1790,14 +1790,6 @@ bool System::RestoreRunAheadCheckpoint(bool keep_ram_armed) {
     };
 
     dsp_core->DiscardSpeculativeAudio();
-    gpu->WaitIdle();
-
-    run_ahead_restored_pages.clear();
-    run_ahead_ram.Rollback(&run_ahead_restored_pages, /*keep_armed=*/keep_ram_armed);
-    memory->SetRunAheadRamDelta(nullptr);
-
-    // Targeted RasterizerCache invalidation for GPU-visible pages restored by the undo log.
-    gpu->InvalidateRunAheadPages(run_ahead_restored_pages);
 
     const u32 num_cores = GetNumCores();
 
@@ -1837,7 +1829,10 @@ bool System::RestoreRunAheadCheckpoint(bool keep_ram_armed) {
             }
         }
 
-        gpu->PrepareForStateLoad(/*for_run_ahead=*/true);
+        // Overlap CPU/HLE/Kernel state teardown & deserialization with the GPU decoder thread
+        // finishing composition of the just-presented frame. Keep RunAheadRamDelta armed until
+        // after `PrepareForRunAheadAfterTimingRestore()` (`WaitIdle`) so any trailing decoder
+        // writes to guest RAM are still captured and cleanly rolled back.
         dsp_hle->PrepareForStateLoad();
         service_manager->PrepareForRunAheadRestore(run_ahead_ckpt_ring_head);
         kernel->PrepareForRunAheadRestore();
@@ -1849,7 +1844,6 @@ bool System::RestoreRunAheadCheckpoint(bool keep_ram_armed) {
             core->ClearExclusiveState();
         }
         dsp_hle->RebindTiming();
-        gpu->RebindTiming();
 
         try {
             VectorInBuf in_buf(oldest_ckpt_buf);
@@ -1864,8 +1858,19 @@ bool System::RestoreRunAheadCheckpoint(bool keep_ram_armed) {
             ar&* archive_manager.get();
             ar&* dsp_hle;
             ar&* memory.get();
-            dsp_hle->FinishStateLoad();
             ar&* kernel.get();
+
+            // Decoder thread has usually finished composing during the CPU restore above.
+            gpu->PrepareForRunAheadAfterTimingRestore();
+
+            run_ahead_restored_pages.clear();
+            run_ahead_ram.Rollback(&run_ahead_restored_pages, /*keep_armed=*/keep_ram_armed);
+            memory->SetRunAheadRamDelta(nullptr);
+
+            // Targeted RasterizerCache invalidation for GPU-visible pages restored by the undo log.
+            gpu->InvalidateRunAheadPages(run_ahead_restored_pages);
+            dsp_hle->FinishStateLoad();
+
             ar&* gpu.get();
             gpu->SyncNextVBlankTicks();
             ar & movie;
