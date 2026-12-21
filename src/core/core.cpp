@@ -336,7 +336,7 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
         return ResultStatus::Success;
     } else if (save_state_request_status == SaveStateStatus::SAVING && kernel.get() &&
                !kernel->AreAsyncOperationsPending()) {
-        run_ahead.Disengage();
+        run_ahead.DisengageForSaveState();
         save_state_request_status = SaveStateStatus::NONE;
         const u32 slot = save_state_slot;
         LOG_INFO(Core, "Begin save to slot {}", slot);

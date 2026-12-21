@@ -142,12 +142,31 @@ void RunAheadController::NoteVmaMutation() {
     }
 }
 
+bool RunAheadController::MustRollBack() const {
+    return IsSpeculating() && speculation_aborted.load(std::memory_order_acquire) &&
+           !ram.Overflowed();
+}
+
+void RunAheadController::DisengageForSaveState() {
+    if (MustRollBack()) {
+        RollbackAndDisengage();
+    } else {
+        Disengage();
+    }
+}
+
 void RunAheadController::ProcessBoundary() {
     if (!boundary_pending || system.save_state_request_status != System::SaveStateStatus::NONE ||
         !system.kernel) {
         return;
     }
     if (system.kernel->AreAsyncOperationsPending()) {
+        if (MustRollBack()) {
+            // Typically a write to a save file followed by closing it. Committing would lose the
+            // write, and a rollback has to wait for the operation: speculate on until it is done.
+            boundary_pending = false;
+            return;
+        }
         // Async completions are Core::Timing events that need RunLoop to keep ticking;
         // disengage cleanly until the async operation finishes while keeping the audio margin.
         if (phase != Phase::Idle) {
@@ -664,6 +683,16 @@ bool RunAheadController::BeginSpeculativeStep(bool suppress_present) {
 
 void RunAheadController::StepAtBoundary() {
     boundary_pending = false;
+
+    if (IsSpeculating() && ram.Overflowed()) {
+        // More pages were written than the undo log holds, so the memory can not be put back as it
+        // was. The frame itself is sound: keep it.
+        if (speculation_aborted.load(std::memory_order_acquire)) {
+            LOG_ERROR(Core, "[RUNAHEAD] Undo log overflowed in a frame that had to be rolled back");
+        }
+        Disengage(/*keep_audio_margin=*/Settings::values.run_ahead_frames.GetValue() > 0);
+        return;
+    }
 
     // Case 1: Intermediate priming frame finished (depth N > 1, present was suppressed).
     // Seal the just-finished RAM undo slot and immediately start the next speculative frame on

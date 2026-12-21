@@ -6,6 +6,7 @@
 // layout and, where loading converts the data, the previous one.
 
 #include <cstring>
+#include <filesystem>
 #include <sstream>
 #include <vector>
 #include <boost/serialization/base_object.hpp>
@@ -14,6 +15,8 @@
 #include <boost/serialization/vector.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include "common/archives.h"
+#include "common/file_util.h"
+#include "common/settings.h"
 #include "core/arm/arm_interface.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -21,8 +24,10 @@
 #include "core/hle/kernel/event.h"
 #include "core/hle/kernel/handle_table.h"
 #include "core/hle/kernel/kernel.h"
+#include "core/hle/kernel/shared_page.h"
 #include "core/hle/service/boss/online_service.h"
 #include "core/memory.h"
+#include "core/run_ahead_checkpoint_context.h"
 
 namespace {
 
@@ -224,4 +229,72 @@ TEST_CASE("HandleTable save state round trip", "[core][savestate][kernel]") {
     for (const auto handle : handles) {
         REQUIRE(loaded.GetGeneric(handle) == nullptr);
     }
+}
+
+TEST_CASE("SharedPage keeps the console clock across a save state load", "[core][savestate]") {
+    const auto old_clock = Settings::values.init_clock.GetValue();
+    const auto old_time = Settings::values.init_time.GetValue();
+    Settings::values.init_clock = Settings::InitClock::FixedTime;
+    Settings::values.init_time = 1'600'000'000;
+
+    Core::Timing timing(1, 100);
+    Core::Timing load_timing(1, 100, timing.GetTicks());
+    SharedPage::Handler booted{timing, 0};
+    // Memory that is not zero, as the save state loader may be given
+    alignas(SharedPage::Handler) static u8 storage[sizeof(SharedPage::Handler)];
+    std::memset(storage, 0xA5, sizeof(storage));
+    auto* const loaded =
+        ::new (storage) SharedPage::Handler(load_timing, SharedPage::Handler::DeserializeTag{}, 0);
+    const u64 booted_time = booted.GetSystemTimeSince2000();
+    const u64 loaded_time = loaded->GetSystemTimeSince2000();
+    loaded->~Handler();
+
+    Settings::values.init_clock = old_clock;
+    Settings::values.init_time = old_time;
+
+    REQUIRE(booted_time != 0);
+    REQUIRE(loaded_time == booted_time);
+}
+
+TEST_CASE("SharedPage is restored in place by a Run-Ahead rollback", "[core][run_ahead]") {
+    Core::Timing timing(1, 100);
+    SharedPage::Handler page{timing, 1'600'000'000};
+    page.Set3DSlider(0.25f);
+    const std::string checkpoint = SaveToString(page);
+    const u64 time = page.GetSystemTimeSince2000();
+
+    page.Set3DSlider(0.75f);
+    LoadFromString(checkpoint, page);
+    REQUIRE(page.GetSharedPage().sliderstate_3d == 0.25f);
+    REQUIRE(page.GetSystemTimeSince2000() == time);
+}
+
+TEST_CASE("Run-Ahead rollback keeps the pages the game has mapped", "[core][run_ahead][kernel]") {
+    Core::Timing timing(1, 100);
+    Core::System system;
+    Memory::MemorySystem memory{system};
+    Kernel::KernelSystem kernel(memory, timing, [] {}, Kernel::MemoryMode::NewProd, 1);
+
+    // Page tables survive a rollback and hold pointers to these
+    auto* const shared_page = &kernel.GetSharedPageHandler();
+    auto* const config_mem = &kernel.GetConfigMemHandler();
+    kernel.PrepareForRunAheadRestore();
+    REQUIRE(&kernel.GetSharedPageHandler() == shared_page);
+    REQUIRE(&kernel.GetConfigMemHandler() == config_mem);
+}
+
+TEST_CASE("Run-Ahead does not hand back a closed file", "[core][run_ahead]") {
+    const std::string path =
+        (std::filesystem::temp_directory_path() / "azahar_run_ahead_closed_file.tmp").string();
+    Core::RunAheadCheckpointContext context;
+
+    context.StashDiskFile(1, std::make_unique<FileUtil::IOFile>(path, "wb"));
+    REQUIRE(context.TakeDiskFile(1) != nullptr);
+
+    auto closed = std::make_unique<FileUtil::IOFile>(path, "r+b");
+    REQUIRE(closed->Close());
+    context.StashDiskFile(1, std::move(closed));
+    REQUIRE(context.TakeDiskFile(1) == nullptr);
+
+    FileUtil::Delete(path);
 }

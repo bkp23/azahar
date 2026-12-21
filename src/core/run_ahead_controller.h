@@ -70,6 +70,10 @@ public:
     /// Cleanly disengages Run-Ahead, committing speculative audio/RAM state if active.
     void Disengage(bool keep_audio_margin = false);
 
+    /// Disengages ahead of a save state. A speculative frame that left out a side effect (such as a
+    /// write to a save file) is rolled back first, so that the save state does not contain it.
+    void DisengageForSaveState();
+
     /// Full teardown on `System::Shutdown()`: disengages and releases all slabs/buffers/handles.
     void Reset();
 
@@ -89,6 +93,8 @@ private:
     [[nodiscard]] bool CaptureCheckpoint();
     [[nodiscard]] bool RestoreCheckpoint(bool keep_ram_armed = true);
     void RollbackAndDisengage(bool keep_audio_margin = false);
+    /// Whether the speculative frame left out a side effect and can still be rolled back
+    [[nodiscard]] bool MustRollBack() const;
     void ReleaseDynamicBuffers();
     void LogTelemetryIfDue();
 
