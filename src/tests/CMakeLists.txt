@@ -12,8 +12,10 @@ add_executable(tests
     core/memory/gpu_guard.cpp
     core/memory/memory.cpp
     core/run_ahead_policy.cpp
+    core/savestate_formats.cpp
     core/memory/vm_manager.cpp
     precompiled_headers.h
+    audio_core/hle/effects_run_ahead.cpp
     audio_core/hle/hle.cpp
     audio_core/hle/source.cpp
     audio_core/lle/lle.cpp
