@@ -36,6 +36,9 @@ public:
         for (const auto& d : state.delay_effect) {
             d.SaveRunAhead(w);
         }
+        for (const auto& reverb : state.reverb_effect) {
+            reverb.SaveRunAhead(w);
+        }
         w.WritePod(state.output_format);
     }
 
@@ -46,6 +49,11 @@ public:
         }
         for (auto& d : state.delay_effect) {
             if (!d.LoadRunAhead(r)) {
+                return false;
+            }
+        }
+        for (auto& reverb : state.reverb_effect) {
+            if (!reverb.LoadRunAhead(r)) {
                 return false;
             }
         }

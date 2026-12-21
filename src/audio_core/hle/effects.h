@@ -37,6 +37,25 @@ public:
         pos = (pos + 1) % buffer[0].size();
     }
 
+    void SaveRunAhead(Core::RunAheadWriter& w) const {
+        w.WritePod(pos);
+        for (const auto& channel : buffer) {
+            w.WriteVectorPod(channel);
+        }
+    }
+
+    bool LoadRunAhead(Core::RunAheadReader& r) {
+        if (!r.ReadPod(pos)) {
+            return false;
+        }
+        for (auto& channel : buffer) {
+            if (!r.ReadVectorPod(channel)) {
+                return false;
+            }
+        }
+        return buffer[0].empty() || pos < buffer[0].size();
+    }
+
 private:
     // Limits the memory a garbage frame count could allocate (not a real hardware limit).
     static constexpr u32 max_samples = 4 * native_sample_rate;
@@ -72,42 +91,21 @@ public:
         return enabled;
     }
 
+    // The line is saved even while disabled: disabling keeps it, and a configuration change
+    // while disabled resets it, so a rollback must restore it either way.
     void SaveRunAhead(Core::RunAheadWriter& w) const {
         w.WritePod(enabled);
-        w.WritePod(delay_samples);
+        w.WritePod(channels);
         w.WritePod(g);
         w.WritePod(a);
         w.WritePod(b);
-        w.WritePod(last_output);
-        w.WritePod(delay_pos);
-        if (!enabled) {
-            return;
-        }
-        for (const auto& ch : delay_output) {
-            w.WriteVectorPod(ch);
-        }
+        w.WritePod(feedback);
+        line.SaveRunAhead(w);
     }
 
     bool LoadRunAhead(Core::RunAheadReader& r) {
-        const bool was_enabled = enabled;
-        if (!r.ReadPod(enabled) || !r.ReadPod(delay_samples) || !r.ReadPod(g) || !r.ReadPod(a) ||
-            !r.ReadPod(b) || !r.ReadPod(last_output) || !r.ReadPod(delay_pos)) {
-            return false;
-        }
-        if (!enabled) {
-            if (was_enabled) {
-                for (auto& ch : delay_output) {
-                    ch.clear();
-                }
-            }
-            return true;
-        }
-        for (auto& ch : delay_output) {
-            if (!r.ReadVectorPod(ch)) {
-                return false;
-            }
-        }
-        return true;
+        return r.ReadPod(enabled) && r.ReadPod(channels) && r.ReadPod(g) && r.ReadPod(a) &&
+               r.ReadPod(b) && r.ReadPod(feedback) && line.LoadRunAhead(r);
     }
 
 private:
@@ -162,6 +160,32 @@ public:
 
     bool IsEnabled() const {
         return enabled;
+    }
+
+    // Saves the lines even while disabled, as DelayEffect does.
+    void SaveRunAhead(Core::RunAheadWriter& w) const {
+        w.WritePod(enabled);
+        w.WritePod(channels);
+        w.WritePod(early_g);
+        w.WritePod(fused_g);
+        w.WritePod(all_pass_coef);
+        w.WritePod(comb_coef);
+        w.WritePod(a);
+        w.WritePod(b);
+        w.WritePod(low_pass_feedback);
+        early_delay.SaveRunAhead(w);
+        pre_delay.SaveRunAhead(w);
+        comb[0].SaveRunAhead(w);
+        comb[1].SaveRunAhead(w);
+        all_pass.SaveRunAhead(w);
+    }
+
+    bool LoadRunAhead(Core::RunAheadReader& r) {
+        return r.ReadPod(enabled) && r.ReadPod(channels) && r.ReadPod(early_g) &&
+               r.ReadPod(fused_g) && r.ReadPod(all_pass_coef) && r.ReadPod(comb_coef) &&
+               r.ReadPod(a) && r.ReadPod(b) && r.ReadPod(low_pass_feedback) &&
+               early_delay.LoadRunAhead(r) && pre_delay.LoadRunAhead(r) &&
+               comb[0].LoadRunAhead(r) && comb[1].LoadRunAhead(r) && all_pass.LoadRunAhead(r);
     }
 
 private:
