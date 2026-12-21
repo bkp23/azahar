@@ -14,9 +14,15 @@
 #include <boost/serialization/unique_ptr.hpp>
 #include <boost/serialization/vector.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include "audio_core/hle/source.h"
 #include "common/archives.h"
 #include "common/file_util.h"
+#include "common/scm_rev.h"
 #include "common/settings.h"
+#include "common/zstd_compression.h"
 #include "core/arm/arm_interface.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -28,6 +34,7 @@
 #include "core/hle/service/boss/online_service.h"
 #include "core/memory.h"
 #include "core/run_ahead_checkpoint_context.h"
+#include "core/savestate.h"
 
 namespace {
 
@@ -297,4 +304,198 @@ TEST_CASE("Run-Ahead does not hand back a closed file", "[core][run_ahead]") {
     REQUIRE(context.TakeDiskFile(1) == nullptr);
 
     FileUtil::Delete(path);
+}
+
+namespace {
+
+/// A save state file of the given format in slot 1 of title 0, in a directory of its own
+struct StateFile {
+    std::filesystem::path dir;
+    std::string old_dir = FileUtil::GetUserPath(FileUtil::UserPath::StatesDir);
+
+    StateFile(u32 format_version, const std::vector<u8>& payload) {
+        dir = std::filesystem::temp_directory_path() / "azahar_savestate_test";
+        std::filesystem::create_directories(dir);
+        FileUtil::UpdateUserPath(FileUtil::UserPath::StatesDir, dir.string());
+
+        std::vector<u8> data(256);
+        std::memcpy(data.data(), "CST\x1B", 4);
+        const std::string revision = Common::g_scm_rev;
+        for (std::size_t i = 0; i < 20 && i * 2 + 1 < revision.size(); ++i) {
+            data[12 + i] = static_cast<u8>(std::stoul(revision.substr(i * 2, 2), nullptr, 16));
+        }
+        std::memcpy(data.data() + 40, "old-build", 9);
+        data[64] = '0';
+        std::memcpy(data.data() + 88, &format_version, sizeof(format_version));
+        data.insert(data.end(), payload.begin(), payload.end());
+        FileUtil::IOFile file{(dir / "0000000000000000.01.cst").string(), "wb"};
+        REQUIRE(file.WriteBytes(data.data(), data.size()) == data.size());
+    }
+    ~StateFile() {
+        if (!old_dir.empty() && FileUtil::IsDirectory(old_dir)) {
+            FileUtil::UpdateUserPath(FileUtil::UserPath::StatesDir, old_dir);
+        }
+        std::filesystem::remove_all(dir);
+    }
+};
+
+using Status = Core::SaveStateInfo::ValidationStatus;
+using SourceConfig = AudioCore::HLE::SourceConfiguration::Configuration;
+
+} // namespace
+
+TEST_CASE("Save states of another format are refused", "[core][savestate]") {
+    {
+        // As written before there was a format number
+        const StateFile file{0, {}};
+        const auto info = Core::GetSaveStateInfo(0, 0, 1);
+        REQUIRE(info.slot == 1);
+        CHECK(info.status == Status::BuildMismatch);
+        CHECK(info.build_name == "old-build");
+        Core::System system;
+        CHECK_THROWS_WITH(system.LoadState(1), "Invalid savestate");
+    }
+    {
+        const StateFile file{Core::SaveStateFormatVersion + 1, {}};
+        CHECK(Core::GetSaveStateInfo(0, 0, 1).status == Status::BuildMismatch);
+    }
+    {
+        const StateFile file{Core::SaveStateFormatVersion, {}};
+        CHECK(Core::GetSaveStateInfo(0, 0, 1).status != Status::BuildMismatch);
+    }
+}
+
+TEST_CASE("A damaged save state is found before it is loaded", "[core][savestate]") {
+    std::vector<u8> raw(3 * 1024 * 1024);
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        raw[i] = static_cast<u8>((i * i) >> 7);
+    }
+    const auto good = Common::Compression::CompressDataZSTDDefault(raw);
+    Core::System system;
+
+    SECTION("cut short") {
+        auto payload = good;
+        payload.resize(payload.size() - 1);
+        const StateFile file{Core::SaveStateFormatVersion, payload};
+        CHECK_THROWS_WITH(system.LoadState(1), "Truncated ZSTD stream");
+    }
+    SECTION("bad checksum") {
+        auto payload = good;
+        payload.back() ^= 0xFF;
+        const StateFile file{Core::SaveStateFormatVersion, payload};
+        CHECK_THROWS_WITH(system.LoadState(1),
+                          Catch::Matchers::ContainsSubstring("ZSTD_decompressStream failed"));
+    }
+    SECTION("nothing after the header") {
+        const StateFile file{Core::SaveStateFormatVersion, {}};
+        CHECK_THROWS_WITH(system.LoadState(1), "Empty ZSTD stream");
+    }
+    SECTION("undamaged") {
+        const StateFile file{Core::SaveStateFormatVersion, good};
+        // Gets as far as the archive's own signature, which this payload does not have
+        CHECK_THROWS_AS(system.LoadState(1), boost::archive::archive_exception);
+    }
+}
+
+TEST_CASE("A failed save or load leaves no save state in progress", "[core][savestate]") {
+    const auto old_audio = Settings::values.audio_emulation.GetValue();
+    Settings::values.audio_emulation = Settings::AudioEmulation::LLE;
+    Core::System system;
+    // No DSP at all, so not one that can be saved
+    CHECK_THROWS_AS(system.SaveStateBuffer(), std::runtime_error);
+    CHECK(system.GetSaveStateStatus() == Core::System::SaveStateStatus::NONE);
+
+    // Enough of an archive for the load to begin: its signature, and the class's own header
+    std::ostringstream stream;
+    {
+        oarchive ar{stream};
+        CHECK_THROWS_AS(ar & system, std::runtime_error);
+    }
+    std::istringstream in{stream.str()};
+    iarchive ar{in};
+    CHECK_THROWS_WITH(ar & system, "LLE audio not supported for save states");
+    CHECK(system.GetSaveStateStatus() == Core::System::SaveStateStatus::NONE);
+    Settings::values.audio_emulation = old_audio;
+}
+
+TEST_CASE("An audio source plays on the same after a save state load", "[core][savestate]") {
+    const bool adpcm = GENERATE(true, false);
+    CAPTURE(adpcm);
+    Core::System system;
+    Memory::MemorySystem memory{system};
+    const PAddr base = Memory::FCRAM_PADDR;
+    u8* const data = memory.GetPhysicalPointer(base);
+    u32 random = 1;
+    for (std::size_t i = 0; i < 0x8000; ++i) {
+        random = random * 1103515245 + 12345;
+        // Every 8th byte is the header of an ADPCM frame
+        data[i] = adpcm && i % 8 == 0 ? 0x06 : static_cast<u8>(random >> 16);
+    }
+
+    s16_le coeffs[16]{};
+    coeffs[0] = 0x0780;
+    SourceConfig config;
+    std::memset(static_cast<void*>(&config), 0, sizeof(config));
+    config.enable = 1;
+    config.enable_dirty.Assign(1);
+    config.rate_multiplier = 0.7f;
+    config.rate_multiplier_dirty.Assign(1);
+    config.interpolation_mode = SourceConfig::InterpolationMode::Linear;
+    config.interpolation_dirty.Assign(1);
+    config.gain[0][0] = 1.0f;
+    config.gain_0_dirty.Assign(1);
+    config.adpcm_coefficients_dirty.Assign(1);
+    config.format.Assign(adpcm ? SourceConfig::Format::ADPCM : SourceConfig::Format::PCM16);
+    config.mono_or_stereo.Assign(SourceConfig::MonoOrStereo::Mono);
+    config.simple_filter_enabled.Assign(1);
+    config.biquad_filter_enabled.Assign(1);
+    config.filters_enabled_dirty.Assign(1);
+    config.simple_filter.b0 = 0x4000;
+    config.simple_filter.a1 = 0x4000;
+    config.simple_filter_dirty.Assign(1);
+    config.biquad_filter.b0 = 0x2000;
+    config.biquad_filter.b1 = 0x0800;
+    config.biquad_filter.b2 = 0x0400;
+    config.biquad_filter.a1 = 0x1000;
+    config.biquad_filter.a2 = 0x0800;
+    config.biquad_filter_dirty.Assign(1);
+    config.physical_address = base;
+    config.length = 14 * 40;
+    config.buffer_id = 1;
+    config.embedded_buffer_dirty.Assign(1);
+    config.buffers[0].physical_address = base + 0x2000;
+    config.buffers[0].length = 14 * 400;
+    config.buffers[0].buffer_id = 2;
+    config.buffers_dirty = 1;
+    config.buffer_queue_dirty.Assign(1);
+
+    AudioCore::HLE::Source source{0};
+    source.SetMemory(memory);
+    source.Tick(config, coeffs);
+    source.Tick(config, coeffs);
+
+    std::ostringstream stream;
+    {
+        oarchive ar{stream};
+        ar & source;
+    }
+    AudioCore::HLE::Source loaded{0};
+    loaded.SetMemory(memory);
+    std::istringstream in{stream.str()};
+    iarchive ar{in};
+    ar & loaded;
+
+    // On into the second buffer, which is decoded from where the first one ended
+    bool heard = false;
+    for (int frame = 0; frame < 20; ++frame) {
+        source.Tick(config, coeffs);
+        loaded.Tick(config, coeffs);
+        AudioCore::QuadFrame32 expected{};
+        AudioCore::QuadFrame32 actual{};
+        source.MixInto(expected, 0);
+        loaded.MixInto(actual, 0);
+        CHECK(actual == expected);
+        heard |= expected != AudioCore::QuadFrame32{};
+    }
+    CHECK(heard);
 }

@@ -5,6 +5,8 @@
 #pragma once
 
 #include <array>
+#include <boost/serialization/access.hpp>
+#include <boost/serialization/array.hpp>
 #include "audio_core/audio_types.h"
 #include "audio_core/hle/shared_memory.h"
 #include "common/common_types.h"
@@ -62,6 +64,15 @@ public:
     }
 
 private:
+    template <class Archive>
+    void serialize(Archive& ar, const unsigned int) {
+        ar & simple_filter_enabled;
+        ar & biquad_filter_enabled;
+        ar & simple_filter;
+        ar & biquad_filter;
+    }
+    friend class boost::serialization::access;
+
     bool simple_filter_enabled;
     bool biquad_filter_enabled;
 
@@ -97,6 +108,14 @@ private:
         }
 
     private:
+        template <class Archive>
+        void serialize(Archive& ar, const unsigned int) {
+            ar & a1;
+            ar & b0;
+            ar & y1;
+        }
+        friend class boost::serialization::access;
+
         // Configuration
         s32 a1, b0;
         // Internal state
@@ -143,6 +162,20 @@ private:
         }
 
     private:
+        template <class Archive>
+        void serialize(Archive& ar, const unsigned int) {
+            ar & a1;
+            ar & a2;
+            ar & b0;
+            ar & b1;
+            ar & b2;
+            ar & x1;
+            ar & x2;
+            ar & y1;
+            ar & y2;
+        }
+        friend class boost::serialization::access;
+
         // Configuration
         s32 a1, a2, b0, b1, b2;
         // Internal state

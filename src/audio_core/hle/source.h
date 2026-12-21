@@ -345,10 +345,17 @@ private:
             ar & current_buffer_is_looping;
             ar & current_buffer;
             ar & buffer_update;
+            ar & last_buffer_id;
             ar & current_buffer_id;
             ar & adpcm_coeffs;
+            ar & adpcm_state.yn1;
+            ar & adpcm_state.yn2;
             ar & rate_multiplier;
             ar & interpolation_mode;
+            ar & interp_state.xn1;
+            ar & interp_state.xn2;
+            ar & interp_state.fposition;
+            ar & filters;
         }
         friend class boost::serialization::access;
     };

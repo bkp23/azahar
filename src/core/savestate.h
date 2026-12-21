@@ -22,6 +22,13 @@ struct SaveStateInfo {
     std::string build_version;
 };
 
+/// The layout of what a save state holds. The build version cannot tell layouts apart: it is "0"
+/// for every build that is not made from a tag. Raise this with any change to what is serialized,
+/// or to its order, including changes merged from other branches. States with another number are
+/// refused (as BuildMismatch) before the running game is touched. States from before there was a
+/// number have 0.
+constexpr u32 SaveStateFormatVersion = 1;
+
 constexpr u32 SaveStateSlotCount = 11; // Maximum count of savestate slots
 
 std::vector<SaveStateInfo> ListSaveStates(u64 program_id, u64 movie_id);
