@@ -3,6 +3,7 @@
 // Refer to the misc/licenses/gplv2.txt file included.
 
 #include <atomic>
+#include <stdexcept>
 #include <utility>
 #include <boost/serialization/array.hpp>
 #include <boost/serialization/binary_object.hpp>
@@ -133,6 +134,9 @@ void HandleTable::serialize(Archive& ar, const unsigned int file_version) {
             for (u16 k = 0; k < count; ++k) {
                 u16 slot = 0;
                 ar >> slot;
+                if (slot >= MAX_COUNT) {
+                    throw std::runtime_error("Save state handle table slot out of range");
+                }
                 ar >> objects[slot];
             }
         }

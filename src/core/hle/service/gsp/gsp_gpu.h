@@ -9,6 +9,7 @@
 #include <deque>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <boost/optional/optional.hpp>
 #include <boost/serialization/export.hpp>
@@ -674,6 +675,9 @@ private:
                 for (u16 k = 0; k < count; ++k) {
                     u16 idx = 0;
                     ar >> idx;
+                    if (idx >= array_size) {
+                        throw std::runtime_error("Save state GSP interrupt index out of range");
+                    }
                     ar >> elements[idx].first >> elements[idx].second;
                 }
             }

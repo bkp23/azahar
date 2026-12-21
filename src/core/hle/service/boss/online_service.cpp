@@ -44,6 +44,11 @@ void BossTaskProperties::serialize(Archive& ar, const unsigned int file_version)
     if (file_version >= 1) {
         ar & modified;
         if (!modified) {
+            // Unmodified properties are not stored. Loading into an object in use (a Run-Ahead
+            // rollback) must still bring back the defaults.
+            if constexpr (Archive::is_loading::value) {
+                *this = BossTaskProperties{};
+            }
             return;
         }
         ar & task_result;
