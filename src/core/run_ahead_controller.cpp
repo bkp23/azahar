@@ -10,6 +10,7 @@
 #include <optional>
 #include <ostream>
 #include <streambuf>
+#include <thread>
 #include <unordered_map>
 #include "audio_core/dsp_interface.h"
 #include "audio_core/hle/hle.h"
@@ -130,8 +131,14 @@ void RunAheadController::NoteFrameBoundary() {
 }
 
 void RunAheadController::NoteSpeculationAbort() {
-    if (IsSpeculating()) {
-        speculation_aborted.store(true, std::memory_order_release);
+    if (!IsSpeculating()) {
+        return;
+    }
+    speculation_aborted.store(true, std::memory_order_release);
+    stop_requested.store(true, std::memory_order_release);
+    // File operations can get here from a worker thread, which must not touch the running core
+    if (std::this_thread::get_id() == system.GetCoreLoopThreadId() && system.running_core) {
+        system.PrepareReschedule();
     }
 }
 
@@ -156,17 +163,25 @@ void RunAheadController::DisengageForSaveState() {
 }
 
 void RunAheadController::ProcessBoundary() {
+    if (IsStopRequested() && system.kernel) {
+        if (system.kernel->AreAsyncOperationsPending()) {
+            // A rollback has to wait for them. RunLoop holds the game until then.
+            return;
+        }
+        const bool keep_margin = Settings::values.run_ahead_frames.GetValue() > 0;
+        if (MustRollBack()) {
+            RollbackAndDisengage(keep_margin);
+        } else {
+            LOG_ERROR(Core, "[RUNAHEAD] A frame that had to be rolled back could not be");
+            Disengage(keep_margin);
+        }
+        return;
+    }
     if (!boundary_pending || system.save_state_request_status != System::SaveStateStatus::NONE ||
         !system.kernel) {
         return;
     }
     if (system.kernel->AreAsyncOperationsPending()) {
-        if (MustRollBack()) {
-            // Typically a write to a save file followed by closing it. Committing would lose the
-            // write, and a rollback has to wait for the operation: speculate on until it is done.
-            boundary_pending = false;
-            return;
-        }
         // Async completions are Core::Timing events that need RunLoop to keep ticking;
         // disengage cleanly until the async operation finishes while keeping the audio margin.
         if (phase != Phase::Idle) {
@@ -248,6 +263,7 @@ void RunAheadController::Disengage(bool keep_audio_margin) {
         }
         boundary_pending = false;
         speculation_aborted.store(false, std::memory_order_relaxed);
+        stop_requested.store(false, std::memory_order_relaxed);
         return;
     }
     if (system.dsp_core) {
@@ -286,6 +302,7 @@ void RunAheadController::Disengage(bool keep_audio_margin) {
     phase = Phase::Idle;
     boundary_pending = false;
     speculation_aborted.store(false, std::memory_order_relaxed);
+    stop_requested.store(false, std::memory_order_relaxed);
     vma_mutated.store(false, std::memory_order_relaxed);
     policy.ForceDisengage();
     active_depth.store(0, std::memory_order_relaxed);
@@ -322,6 +339,7 @@ void RunAheadController::RollbackAndDisengage(bool keep_audio_margin) {
             phase = Phase::Idle;
             boundary_pending = false;
             speculation_aborted.store(false, std::memory_order_relaxed);
+            stop_requested.store(false, std::memory_order_relaxed);
             vma_mutated.store(false, std::memory_order_relaxed);
             policy.ForceDisengage();
             active_depth.store(0, std::memory_order_relaxed);
@@ -455,6 +473,7 @@ bool RunAheadController::CaptureCheckpoint() {
     system.memory->SetRunAheadRamDelta(&ram);
     ram.BeginSpeculation();
     speculation_aborted.store(false, std::memory_order_relaxed);
+    stop_requested.store(false, std::memory_order_relaxed);
 
     const auto t1 = std::chrono::steady_clock::now();
     last_ckpt_us = us_since(t0, t1);
