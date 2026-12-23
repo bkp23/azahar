@@ -123,6 +123,8 @@ public:
     Sink& GetSink();
     /// Enable/Disable audio stretching.
     void EnableStretching(bool enable);
+    /// Stops the sink's output stream, or restarts it. What is queued stays, and is played on.
+    void SetOutputPaused(bool paused);
 
     /// Controls Run-Ahead audio muting during hidden rollback/priming replay frames: when true,
     /// frames already heard (or intermediate priming frames) are suppressed while the presented
@@ -185,6 +187,8 @@ protected:
 
 private:
     void FlushResidualStretcherAudio();
+    /// Makes the sink described by sink_type and sink_device. With production_mutex held.
+    void CreateSink();
     void OutputCallback(s16* buffer, std::size_t num_frames);
     /// For the output stage, when the queue is about to run out. Audio thread.
     bool QueueFrameAhead();
@@ -221,6 +225,7 @@ private:
     /// another one
     SinkType sink_type{};
     std::string sink_device;
+    bool output_paused = false;
 
     std::mutex csnd_mutex;
     StereoBuffer16 csnd_pending;

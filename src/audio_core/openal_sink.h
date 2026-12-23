@@ -20,6 +20,8 @@ public:
 
     void SetCallback(std::function<void(s16*, std::size_t)> cb) override;
 
+    bool SetPaused(bool paused) override;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl;

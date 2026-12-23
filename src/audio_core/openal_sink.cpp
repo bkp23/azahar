@@ -143,6 +143,38 @@ void OpenALSink::SetCallback(std::function<void(s16*, std::size_t)> cb) {
     impl->cb = cb;
 }
 
+bool OpenALSink::SetPaused(bool paused) {
+    if (!impl->source) {
+        return false;
+    }
+    // A paused source leaves the device playing silence. Only pausing the device itself lets the
+    // host go to sleep.
+    if (alcIsExtensionPresent(impl->device, "ALC_SOFT_pause_device") != ALC_FALSE) {
+        const auto set_paused = reinterpret_cast<LPALCDEVICEPAUSESOFT>(
+            alcGetProcAddress(impl->device, paused ? "alcDevicePauseSOFT" : "alcDeviceResumeSOFT"));
+        alcGetError(impl->device);
+        set_paused(impl->device);
+        if (const ALCenum error = alcGetError(impl->device); error != ALC_NO_ERROR) {
+            LOG_ERROR(Audio_Sink, "Error {} the OpenAL device, {:#x}",
+                      paused ? "pausing" : "resuming", error);
+            return false;
+        }
+        return true;
+    }
+    alGetError();
+    if (paused) {
+        alSourcePause(impl->source);
+    } else {
+        alSourcePlay(impl->source);
+    }
+    if (const ALenum error = alGetError(); error != AL_NO_ERROR) {
+        LOG_ERROR(Audio_Sink, "Error {} the OpenAL source, {:#x}", paused ? "pausing" : "resuming",
+                  error);
+        return false;
+    }
+    return true;
+}
+
 ALsizei OpenALSink::Impl::Callback(void* impl_, void* buffer, ALsizei buffer_size_in_bytes) {
     auto impl = reinterpret_cast<Impl*>(impl_);
     if (!impl || !impl->cb) {

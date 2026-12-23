@@ -126,6 +126,9 @@ DspInterface::DspInterface(Core::System& system_) : system(system_) {}
 DspInterface::~DspInterface() = default;
 
 void DspInterface::SetSink(AudioCore::SinkType sink_type_, std::string_view audio_device) {
+    // The emulation thread asks the sink how it takes its samples each time it queues some
+    std::scoped_lock lock{production_mutex};
+
     // Settings are applied anew whenever one of them changes, the layout of the screens for one.
     // Closing the device and opening it again each time cuts the sound for as long as that
     // takes and leaves the output stage to find its footing again.
@@ -133,18 +136,37 @@ void DspInterface::SetSink(AudioCore::SinkType sink_type_, std::string_view audi
         return;
     }
 
-    // The emulation thread asks the sink how it takes its samples each time it queues some
-    std::scoped_lock lock{production_mutex};
+    sink_type = sink_type_;
+    sink_device = audio_device;
+    CreateSink();
+    if (output_paused) {
+        sink->SetPaused(true);
+    }
+}
 
+void DspInterface::CreateSink() {
     // Dispose of the current sink first to avoid contention.
     sink.reset();
 
-    sink = AudioCore::GetSinkDetails(sink_type_).create_sink(audio_device);
+    sink = AudioCore::GetSinkDetails(sink_type).create_sink(sink_device);
     sink->SetCallback(
         [this](s16* buffer, std::size_t num_frames) { OutputCallback(buffer, num_frames); });
     time_stretcher.SetOutputSampleRate(sink->GetNativeSampleRate());
-    sink_type = sink_type_;
-    sink_device = audio_device;
+}
+
+void DspInterface::SetOutputPaused(bool paused) {
+    std::scoped_lock lock{production_mutex};
+    if (output_paused == paused) {
+        return;
+    }
+    output_paused = paused;
+    if (!sink || sink->SetPaused(paused) || paused) {
+        return;
+    }
+    // The device may be gone after a long pause, such as headphones that were taken off while the
+    // host was asleep. The game would stay silent until it is started again.
+    LOG_WARNING(Audio, "Could not restart the audio output, opening it again");
+    CreateSink();
 }
 
 Sink& DspInterface::GetSink() {
