@@ -414,7 +414,12 @@ object NativeLibrary {
 
             CoreError.ErrorCoreExceptionRaised -> {
                 title = emulationActivity.getString(R.string.fatal_error)
-                message = emulationActivity.getString(R.string.fatal_error_message)
+                val baseMessage = emulationActivity.getString(R.string.fatal_error_message)
+                message = if (details.isNotEmpty()) {
+                    "$baseMessage<br/><br/>${TextUtils.htmlEncode(details)}"
+                } else {
+                    baseMessage
+                }
                 canContinue = false
             }
 
@@ -433,7 +438,12 @@ object NativeLibrary {
 
             CoreError.ErrorUnknown -> {
                 title = emulationActivity.getString(R.string.fatal_error)
-                message = emulationActivity.getString(R.string.fatal_error_message)
+                val baseMessage = emulationActivity.getString(R.string.fatal_error_message)
+                message = if (details.isNotEmpty()) {
+                    "$baseMessage<br/><br/>${TextUtils.htmlEncode(details)}"
+                } else {
+                    baseMessage
+                }
                 canContinue = true
             }
 
@@ -754,6 +764,10 @@ object NativeLibrary {
 
     external fun setStartupLoadStateSlot(slot: Int)
 
+    external fun setStartupLoadStateForce(allowRisky: Boolean)
+
+    external fun consumeStartupLoadStateForce(): Boolean
+
     external fun saveState(slot: Int)
 
     fun loadStateIfAvailable(slot: Int): Boolean {
@@ -772,6 +786,8 @@ object NativeLibrary {
     }
 
     external fun loadState(slot: Int)
+
+    external fun loadStateForce(slot: Int)
 
     /**
      * Logs the Citra version, Android version and, CPU.
@@ -1165,6 +1181,8 @@ object NativeLibrary {
     class SaveStateInfo {
         var slot = 0
         var time: Date? = null
+        var riskFlags = 0
+        var warningSummary = ""
     }
 
     /**

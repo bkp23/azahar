@@ -618,6 +618,7 @@
     <string name="no_savestates">No save states found</string>
     <string name="emulation_empty_state_slot">Slot %1$d</string>
     <string name="emulation_occupied_state_slot">Slot %1$d - %2$tF %2$tR</string>
+    <string name="emulation_occupied_state_slot_warning">⚠ Slot %1$d - %2$tF %2$tR</string>
     <string name="emulation_show_fps">Show FPS</string>
     <string name="emulation_haptic_feedback">Haptic Feedback</string>
     <string name="emulation_overlay_options">Overlay Options</string>
@@ -729,6 +730,10 @@
     <string name="copy_complete">Copy Complete</string>
     <string name="savestates">Save States</string>
     <string name="savestate_warning_message">Warning: Savestates are NOT a replacement for in-game saves, and are not meant to be reliable.\n\nUse at your own risk!</string>
+    <string name="savestate_risk_dialog_title">Savestate may be incompatible</string>
+    <string name="savestate_risk_dialog_message">This save state may cause instability or crashes:\n\n%1$s\n\nIf possible, use an in-game save instead. Load it anyway at your own risk?</string>
+    <string name="savestate_risk_default_reason">This save state was created under a different build or configuration.</string>
+    <string name="savestate_load_anyway">Load anyway</string>
 
     <!-- Software Keyboard -->
     <string name="software_keyboard">Software Keyboard</string>
@@ -1136,6 +1141,7 @@
     <string name="emulation_quicksave">Quicksave</string>
     <string name="emulation_quickload">Quickload</string>
     <string name="emulation_occupied_quicksave_slot">Quicksave - %1$tF %1$tR</string>
+    <string name="emulation_occupied_quicksave_slot_warning">⚠ Quicksave - %1$tF %1$tR</string>
     <string name="quickload_not_found">No Quicksave available.</string>
 
     <!-- File Compression -->

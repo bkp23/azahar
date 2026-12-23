@@ -238,74 +238,6 @@ TEST_CASE("HandleTable save state round trip", "[core][savestate][kernel]") {
     }
 }
 
-TEST_CASE("SharedPage keeps the console clock across a save state load", "[core][savestate]") {
-    const auto old_clock = Settings::values.init_clock.GetValue();
-    const auto old_time = Settings::values.init_time.GetValue();
-    Settings::values.init_clock = Settings::InitClock::FixedTime;
-    Settings::values.init_time = 1'600'000'000;
-
-    Core::Timing timing(1, 100);
-    Core::Timing load_timing(1, 100, timing.GetTicks());
-    SharedPage::Handler booted{timing, 0};
-    // Memory that is not zero, as the save state loader may be given
-    alignas(SharedPage::Handler) static u8 storage[sizeof(SharedPage::Handler)];
-    std::memset(storage, 0xA5, sizeof(storage));
-    auto* const loaded =
-        ::new (storage) SharedPage::Handler(load_timing, SharedPage::Handler::DeserializeTag{}, 0);
-    const u64 booted_time = booted.GetSystemTimeSince2000();
-    const u64 loaded_time = loaded->GetSystemTimeSince2000();
-    loaded->~Handler();
-
-    Settings::values.init_clock = old_clock;
-    Settings::values.init_time = old_time;
-
-    REQUIRE(booted_time != 0);
-    REQUIRE(loaded_time == booted_time);
-}
-
-TEST_CASE("SharedPage is restored in place by a Run-Ahead rollback", "[core][run_ahead]") {
-    Core::Timing timing(1, 100);
-    SharedPage::Handler page{timing, 1'600'000'000};
-    page.Set3DSlider(0.25f);
-    const std::string checkpoint = SaveToString(page);
-    const u64 time = page.GetSystemTimeSince2000();
-
-    page.Set3DSlider(0.75f);
-    LoadFromString(checkpoint, page);
-    REQUIRE(page.GetSharedPage().sliderstate_3d == 0.25f);
-    REQUIRE(page.GetSystemTimeSince2000() == time);
-}
-
-TEST_CASE("Run-Ahead rollback keeps the pages the game has mapped", "[core][run_ahead][kernel]") {
-    Core::Timing timing(1, 100);
-    Core::System system;
-    Memory::MemorySystem memory{system};
-    Kernel::KernelSystem kernel(memory, timing, [] {}, Kernel::MemoryMode::NewProd, 1);
-
-    // Page tables survive a rollback and hold pointers to these
-    auto* const shared_page = &kernel.GetSharedPageHandler();
-    auto* const config_mem = &kernel.GetConfigMemHandler();
-    kernel.PrepareForRunAheadRestore();
-    REQUIRE(&kernel.GetSharedPageHandler() == shared_page);
-    REQUIRE(&kernel.GetConfigMemHandler() == config_mem);
-}
-
-TEST_CASE("Run-Ahead does not hand back a closed file", "[core][run_ahead]") {
-    const std::string path =
-        (std::filesystem::temp_directory_path() / "azahar_run_ahead_closed_file.tmp").string();
-    Core::RunAheadCheckpointContext context;
-
-    context.StashDiskFile(1, std::make_unique<FileUtil::IOFile>(path, "wb"));
-    REQUIRE(context.TakeDiskFile(1) != nullptr);
-
-    auto closed = std::make_unique<FileUtil::IOFile>(path, "r+b");
-    REQUIRE(closed->Close());
-    context.StashDiskFile(1, std::move(closed));
-    REQUIRE(context.TakeDiskFile(1) == nullptr);
-
-    FileUtil::Delete(path);
-}
-
 namespace {
 
 /// A save state file of the given format in slot 1 of title 0, in a directory of its own
@@ -313,7 +245,7 @@ struct StateFile {
     std::filesystem::path dir;
     std::string old_dir = FileUtil::GetUserPath(FileUtil::UserPath::StatesDir);
 
-    StateFile(u32 format_version, const std::vector<u8>& payload) {
+    StateFile(u32 format_version, const std::vector<u8>& payload, u16 schema_version = 0) {
         dir = std::filesystem::temp_directory_path() / "azahar_savestate_test";
         std::filesystem::create_directories(dir);
         FileUtil::UpdateUserPath(FileUtil::UserPath::StatesDir, dir.string());
@@ -327,6 +259,11 @@ struct StateFile {
         std::memcpy(data.data() + 40, "old-build", 9);
         data[64] = '0';
         std::memcpy(data.data() + 88, &format_version, sizeof(format_version));
+        if (schema_version != 0) {
+            const u16 meta_version = 1;
+            std::memcpy(data.data() + 92, &meta_version, sizeof(meta_version));
+            std::memcpy(data.data() + 94, &schema_version, sizeof(schema_version));
+        }
         data.insert(data.end(), payload.begin(), payload.end());
         FileUtil::IOFile file{(dir / "0000000000000000.01.cst").string(), "wb"};
         REQUIRE(file.WriteBytes(data.data(), data.size()) == data.size());
@@ -353,69 +290,31 @@ TEST_CASE("Save states of another format are refused", "[core][savestate]") {
         CHECK(info.status == Status::BuildMismatch);
         CHECK(info.build_name == "old-build");
         Core::System system;
-        CHECK_THROWS_WITH(system.LoadState(1), "Invalid savestate");
+        const auto refused = "Savestate has a format that this version can not load";
+        CHECK_THROWS_WITH(system.LoadState(1), refused);
+        CHECK_THROWS_WITH(system.LoadState(1, true), refused);
     }
     {
         const StateFile file{Core::SaveStateFormatVersion + 1, {}};
         CHECK(Core::GetSaveStateInfo(0, 0, 1).status == Status::BuildMismatch);
     }
     {
+        // As written by this branch before there was metadata
         const StateFile file{Core::SaveStateFormatVersion, {}};
-        CHECK(Core::GetSaveStateInfo(0, 0, 1).status != Status::BuildMismatch);
+        const auto info = Core::GetSaveStateInfo(0, 0, 1);
+        CHECK(info.status != Status::BuildMismatch);
+        CHECK(info.risk_flags == 0);
     }
-}
-
-TEST_CASE("A damaged save state is found before it is loaded", "[core][savestate]") {
-    std::vector<u8> raw(3 * 1024 * 1024);
-    for (std::size_t i = 0; i < raw.size(); ++i) {
-        raw[i] = static_cast<u8>((i * i) >> 7);
-    }
-    const auto good = Common::Compression::CompressDataZSTDDefault(raw);
-    Core::System system;
-
-    SECTION("cut short") {
-        auto payload = good;
-        payload.resize(payload.size() - 1);
-        const StateFile file{Core::SaveStateFormatVersion, payload};
-        CHECK_THROWS_WITH(system.LoadState(1), "Truncated ZSTD stream");
-    }
-    SECTION("bad checksum") {
-        auto payload = good;
-        payload.back() ^= 0xFF;
-        const StateFile file{Core::SaveStateFormatVersion, payload};
-        CHECK_THROWS_WITH(system.LoadState(1),
-                          Catch::Matchers::ContainsSubstring("ZSTD_decompressStream failed"));
-    }
-    SECTION("nothing after the header") {
-        const StateFile file{Core::SaveStateFormatVersion, {}};
-        CHECK_THROWS_WITH(system.LoadState(1), "Empty ZSTD stream");
-    }
-    SECTION("undamaged") {
-        const StateFile file{Core::SaveStateFormatVersion, good};
-        // Gets as far as the archive's own signature, which this payload does not have
-        CHECK_THROWS_AS(system.LoadState(1), boost::archive::archive_exception);
-    }
-}
-
-TEST_CASE("A failed save or load leaves no save state in progress", "[core][savestate]") {
-    const auto old_audio = Settings::values.audio_emulation.GetValue();
-    Settings::values.audio_emulation = Settings::AudioEmulation::LLE;
-    Core::System system;
-    // No DSP at all, so not one that can be saved
-    CHECK_THROWS_AS(system.SaveStateBuffer(), std::runtime_error);
-    CHECK(system.GetSaveStateStatus() == Core::System::SaveStateStatus::NONE);
-
-    // Enough of an archive for the load to begin: its signature, and the class's own header
-    std::ostringstream stream;
     {
-        oarchive ar{stream};
-        CHECK_THROWS_AS(ar & system, std::runtime_error);
+        // Metadata of Azahar RF, whose layout is another one
+        const StateFile file{0x46525A41, {}, 1};
+        CHECK(Core::GetSaveStateInfo(0, 0, 1).status == Status::BuildMismatch);
     }
-    std::istringstream in{stream.str()};
-    iarchive ar{in};
-    CHECK_THROWS_WITH(ar & system, "LLE audio not supported for save states");
-    CHECK(system.GetSaveStateStatus() == Core::System::SaveStateStatus::NONE);
-    Settings::values.audio_emulation = old_audio;
+    {
+        const StateFile file{0x46525A41, {}, 1000 + Core::SaveStateFormatVersion};
+        const auto info = Core::GetSaveStateInfo(0, 0, 1);
+        CHECK(info.status != Status::BuildMismatch);
+    }
 }
 
 TEST_CASE("An audio source plays on the same after a save state load", "[core][savestate]") {

@@ -13,6 +13,9 @@ add_executable(tests
     core/memory/memory.cpp
     core/run_ahead_policy.cpp
     core/savestate_formats.cpp
+    core/run_ahead_rollback.cpp
+    core/savestate.cpp
+    core/savestate_compatibility_policy.cpp
     core/memory/vm_manager.cpp
     precompiled_headers.h
     audio_core/hle/effects_run_ahead.cpp

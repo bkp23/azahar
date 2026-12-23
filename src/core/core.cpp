@@ -278,7 +278,9 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
     }
     case Signal::Shutdown:
         return ResultStatus::ShutdownRequested;
-    case Signal::Load: {
+    case Signal::Load:
+    case Signal::LoadForce: {
+        const bool allow_risky = (signal == Signal::LoadForce);
         if (save_state_request_status != SaveStateStatus::NONE) {
             LOG_ERROR(Core, "A pending save state operation has not finished yet");
             status_details = "A pending save state operation has not finished yet";
@@ -294,11 +296,12 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
             status_details = "Failed to load savestate";
             return ResultStatus::ErrorSavestate;
         }
-        if (info.status == Core::SaveStateInfo::ValidationStatus::BuildMismatch) {
+        if (info.status == Core::SaveStateInfo::ValidationStatus::BuildMismatch && !allow_risky) {
             status_details = info.build_name;
             return ResultStatus::ErrorSavestateBuildMismatch;
         }
         save_state_slot = param;
+        save_state_allow_risky = allow_risky;
         save_state_request_time = std::chrono::steady_clock::now();
         save_state_request_status = SaveStateStatus::LOADING;
         break;
@@ -322,10 +325,12 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
         !kernel->AreAsyncOperationsPending()) {
         run_ahead.DisengageForSaveState();
         const u32 slot = save_state_slot;
+        const bool allow_risky = save_state_allow_risky;
+        save_state_allow_risky = false;
         save_state_request_status = SaveStateStatus::NONE;
         LOG_INFO(Core, "Begin load of slot {}", slot);
         try {
-            System::LoadState(slot);
+            System::LoadState(slot, allow_risky);
             LOG_INFO(Core, "Load completed");
         } catch (const std::exception& e) {
             LOG_ERROR(Core, "Error loading: {}", e.what());
@@ -1274,8 +1279,50 @@ void System::RegisterImageInterface(std::shared_ptr<Frontend::ImageInterface> im
     registered_image_interface = std::move(image_interface);
 }
 
+void System::SetStatus(ResultStatus new_status, const char* details) {
+    status = new_status;
+    if (details) {
+        status_details = details;
+    } else if (new_status == ResultStatus::ErrorUnknown ||
+               new_status == ResultStatus::ErrorCoreExceptionRaised) {
+        status_details.clear();
+    }
+    if (new_status == ResultStatus::ErrorUnknown ||
+        new_status == ResultStatus::ErrorCoreExceptionRaised) {
+        const std::string attribution = CheckSaveStateCrashAttribution();
+        if (!attribution.empty()) {
+            LOG_WARNING(Core, "{}", attribution);
+            if (!status_details.empty()) {
+                status_details += "\n\n";
+            }
+            status_details += attribution;
+        }
+    }
+}
+
+u8 System::GetCurrentMemoryMode() const {
+    if (m_mem_mode.has_value()) {
+        return *m_mem_mode;
+    }
+    if (kernel) {
+        return static_cast<u8>(kernel->GetMemoryMode());
+    }
+    return 0;
+}
+
+std::string System::CheckSaveStateCrashAttribution() const {
+    const u64 now_ms = static_cast<u64>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                            std::chrono::steady_clock::now().time_since_epoch())
+                                            .count());
+    return savestate_compat_policy.CheckCrashAttribution(now_ms);
+}
+
 void System::Shutdown(bool is_deserializing) {
     run_ahead.Reset();
+    if (!is_deserializing) {
+        state_load_incomplete = false;
+        savestate_compat_policy.Reset();
+    }
 
 #ifdef ENABLE_SCRIPTING
     // Stop the RPC server before anything its requests may touch is torn down
@@ -1588,7 +1635,7 @@ void System::serialize(Archive& ar, const unsigned int file_version) {
     if (Archive::is_loading::value) {
         // The game's code as this boot made it (with the mod chosen now), not as the boot that
         // saved the state did
-        Loader::BootCode::Restore(*this);
+        last_boot_code_restore_report = Loader::BootCode::Restore(*this);
 
         u32 cheats_pid;
         ar & cheats_pid;

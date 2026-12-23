@@ -16,8 +16,10 @@
 #include "common/vector_math.h"
 #include "core/arm/arm_interface.h"
 #include "core/cheats/cheats.h"
+#include "core/heuristics/savestate_compatibility_policy.h"
 #include "core/hle/service/apt/applet_manager.h"
 #include "core/hle/service/plgldr/plgldr.h"
+#include "core/loader/boot_code.h"
 #include "core/movie.h"
 #include "core/perf_stats.h"
 #include "core/run_ahead_controller.h"
@@ -169,7 +171,7 @@ public:
     /// Shutdown and then load again
     void Reset();
 
-    enum class Signal : u32 { None, Shutdown, Reset, Save, Load };
+    enum class Signal : u32 { None, Shutdown, Reset, Save, Load, LoadForce };
 
     bool SendSignal(Signal signal, u32 param = 0);
 
@@ -360,12 +362,11 @@ public:
         return ahead_translation.get();
     }
 
-    void SetStatus(ResultStatus new_status, const char* details = nullptr) {
-        status = new_status;
-        if (details) {
-            status_details = details;
-        }
-    }
+    void SetStatus(ResultStatus new_status, const char* details = nullptr);
+
+    [[nodiscard]] u8 GetCurrentMemoryMode() const;
+
+    [[nodiscard]] std::string CheckSaveStateCrashAttribution() const;
 
     [[nodiscard]] ResultStatus GetStatus() const {
         return status;
@@ -440,7 +441,7 @@ public:
 
     void SaveState(u32 slot) const;
 
-    void LoadState(u32 slot);
+    void LoadState(u32 slot, bool allow_risky = false);
 
     std::vector<u8> SaveStateBuffer() const;
 
@@ -653,7 +654,10 @@ private:
     /// Set from when loading a state tears the running game down until the state is all there.
     bool state_load_incomplete = false;
     u32 save_state_slot = 0;
+    bool save_state_allow_risky = false;
     std::chrono::steady_clock::time_point save_state_request_time{};
+    Loader::BootCode::RestoreReport last_boot_code_restore_report{};
+    SaveStateCompatibilityPolicy savestate_compat_policy{};
 
     ResultStatus status = ResultStatus::Success;
     std::string status_details = "";

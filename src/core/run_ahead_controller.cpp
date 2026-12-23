@@ -165,7 +165,15 @@ void RunAheadController::DisengageForSaveState() {
 void RunAheadController::ProcessBoundary() {
     if (IsStopRequested() && system.kernel) {
         if (system.kernel->AreAsyncOperationsPending()) {
-            // A rollback has to wait for them. RunLoop holds the game until then.
+            // A rollback has to wait for them. RunLoop holds the game until then; suppress
+            // present and mute audio so PassTimeWithoutGame() cannot present or play an
+            // aborted speculative frame while waiting for host I/O to finish.
+            if (system.gpu) {
+                system.gpu->SetRunAheadSuppressPresent(true);
+            }
+            if (system.dsp_core) {
+                system.dsp_core->SetRunAheadAudioMuted(true);
+            }
             return;
         }
         const bool keep_margin = Settings::values.run_ahead_frames.GetValue() > 0;
