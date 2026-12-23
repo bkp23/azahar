@@ -1179,6 +1179,70 @@ TEST_CASE("PICA200 fragment shader accuracy: Dot3 alpha, 128-centered bump, Proc
         REQUIRE(spv[0] == 0x07230203u);
 #endif
     }
+
+    // 7. Non-indexed DrawArrays streams sequentially by mapped attribute byte sum, while indexed
+    //    DrawElements uses loader.byte_count.
+    {
+        Pica::PipelineRegs pipeline{};
+        auto& va = pipeline.vertex_attributes;
+        // Attribute 0: 3 x BYTE (3 bytes), loader declares byte_count=4 with no padding nibble.
+        va.format0.Assign(Pica::PipelineRegs::VertexAttributeFormat::BYTE);
+        va.size0.Assign(2); // 3 components (size field is count - 1)
+        va.attribute_loaders[0].byte_count.Assign(4);
+        va.attribute_loaders[0].component_count.Assign(1);
+        va.attribute_loaders[0].comp0.Assign(0);
+        REQUIRE(va.GetLoaderStride(0, false) == 3u);
+        REQUIRE(va.GetLoaderStride(0, true) == 4u);
+
+        // Attribute 0: 3 x SHORT (6 bytes), loader declares byte_count=8 with no padding nibble.
+        va.format0.Assign(Pica::PipelineRegs::VertexAttributeFormat::SHORT);
+        va.attribute_loaders[0].byte_count.Assign(8);
+        REQUIRE(va.GetLoaderStride(0, false) == 6u);
+        REQUIRE(va.GetLoaderStride(0, true) == 8u);
+
+        // With explicit 0xC (4-byte) padding nibble after 3 x SHORT: AlignUp(6, 4) + 4 = 12 bytes.
+        va.attribute_loaders[0].component_count.Assign(2);
+        va.attribute_loaders[0].comp1.Assign(12);
+        va.attribute_loaders[0].byte_count.Assign(12);
+        REQUIRE(va.GetLoaderStride(0, false) == 12u);
+        REQUIRE(va.GetLoaderStride(0, true) == 12u);
+    }
+
+    // 8. HasOverflowingETC1Block detects differential-mode 5-bit mod-32 channel wrap
+    {
+        const auto pack_diff = [](u32 r5, s32 dr, u32 g5, s32 dg, u32 b5, s32 db,
+                                  bool diff_bit) -> std::array<u8, 8> {
+            const u64 r_byte = ((u64{r5 & 0x1Fu} << 3) | u64{static_cast<u32>(dr) & 7u}) << 56;
+            const u64 g_byte = ((u64{g5 & 0x1Fu} << 3) | u64{static_cast<u32>(dg) & 7u}) << 48;
+            const u64 b_byte = ((u64{b5 & 0x1Fu} << 3) | u64{static_cast<u32>(db) & 7u}) << 40;
+            const u64 block = r_byte | g_byte | b_byte | (diff_bit ? (1ULL << 33) : 0ULL);
+            std::array<u8, 8> bytes{};
+            std::memcpy(bytes.data(), &block, sizeof(block));
+            return bytes;
+        };
+
+        // Individual mode (diff=0) never overflows even with extreme values.
+        const auto indiv = pack_diff(31, 3, 0, -4, 31, 3, false);
+        REQUIRE_FALSE(VideoCore::HasOverflowingETC1Block(indiv));
+
+        // Differential mode in-range [0, 31]: 28 + 3 = 31, 4 + (-4) = 0, 15 + 0 = 15.
+        const auto valid_diff = pack_diff(28, 3, 4, -4, 15, 0, true);
+        REQUIRE_FALSE(VideoCore::HasOverflowingETC1Block(valid_diff));
+
+        // Positive wrap on R: 30 + 3 = 33 > 31.
+        const auto pos_wrap = pack_diff(30, 3, 15, 0, 15, 0, true);
+        REQUIRE(VideoCore::HasOverflowingETC1Block(pos_wrap));
+
+        // Negative wrap on B: 1 + (-3) = -2 < 0.
+        const auto neg_wrap = pack_diff(15, 0, 15, 0, 1, -3, true);
+        REQUIRE(VideoCore::HasOverflowingETC1Block(neg_wrap));
+
+        // Multi-block span: valid block followed by wrapping block.
+        std::array<u8, 16> two_blocks{};
+        std::memcpy(two_blocks.data(), valid_diff.data(), 8);
+        std::memcpy(two_blocks.data() + 8, pos_wrap.data(), 8);
+        REQUIRE(VideoCore::HasOverflowingETC1Block(two_blocks));
+    }
 }
 
 #endif // CITRA_ARCH(x86_64) || CITRA_ARCH(arm64)
