@@ -18,6 +18,8 @@ struct CubebSink::Impl {
     cubeb* ctx = nullptr;
     cubeb_stream* stream = nullptr;
 
+    bool is_started = false;
+
     std::function<void(s16*, std::size_t)> cb;
 
     static long DataCallback(cubeb_stream* stream, void* user_data, const void* input_buffer,
@@ -99,6 +101,7 @@ CubebSink::CubebSink(std::string_view target_device_name) : impl(std::make_uniqu
         LOG_CRITICAL(Audio_Sink, "Error starting cubeb stream");
         return;
     }
+    impl->is_started = true;
 }
 
 CubebSink::~CubebSink() {
@@ -122,20 +125,8 @@ void CubebSink::SetCallback(std::function<void(s16*, std::size_t)> cb) {
     impl->cb = cb;
 }
 
-bool CubebSink::SetPaused(bool paused) {
-    if (!impl->stream) {
-        return false;
-    }
-    if (paused) {
-        if (cubeb_stream_stop(impl->stream) != CUBEB_OK) {
-            LOG_ERROR(Audio_Sink, "Error stopping cubeb stream");
-            return false;
-        }
-    } else if (cubeb_stream_start(impl->stream) != CUBEB_OK) {
-        LOG_ERROR(Audio_Sink, "Error starting cubeb stream");
-        return false;
-    }
-    return true;
+bool CubebSink::IsOpen() const {
+    return impl->is_started;
 }
 
 long CubebSink::Impl::DataCallback(cubeb_stream* stream, void* user_data, const void* input_buffer,

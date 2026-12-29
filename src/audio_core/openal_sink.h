@@ -20,7 +20,7 @@ public:
 
     void SetCallback(std::function<void(s16*, std::size_t)> cb) override;
 
-    bool SetPaused(bool paused) override;
+    bool IsOpen() const override;
 
 private:
     struct Impl;

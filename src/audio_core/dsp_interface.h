@@ -123,7 +123,8 @@ public:
     Sink& GetSink();
     /// Enable/Disable audio stretching.
     void EnableStretching(bool enable);
-    /// Stops the sink's output stream, or restarts it. What is queued stays, and is played on.
+    /// Closes the host's audio output, or opens it again. What is queued stays, and is played on.
+    /// Settings applied meanwhile hold for the output that is opened.
     void SetOutputPaused(bool paused);
 
     /// Controls Run-Ahead audio muting during hidden rollback/priming replay frames: when true,

@@ -3,11 +3,14 @@
 // Refer to the LICENSE.txt file included.
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
+#include <memory>
 #include <thread>
 #include <utility>
 #include <vector>
 #include "audio_core/dsp_interface.h"
+#include "audio_core/null_sink.h"
 #include "audio_core/sink.h"
 #include "audio_core/sink_details.h"
 #include "common/assert.h"
@@ -138,9 +141,8 @@ void DspInterface::SetSink(AudioCore::SinkType sink_type_, std::string_view audi
 
     sink_type = sink_type_;
     sink_device = audio_device;
-    CreateSink();
-    if (output_paused) {
-        sink->SetPaused(true);
+    if (!output_paused) {
+        CreateSink();
     }
 }
 
@@ -160,13 +162,25 @@ void DspInterface::SetOutputPaused(bool paused) {
         return;
     }
     output_paused = paused;
-    if (!sink || sink->SetPaused(paused) || paused) {
+    if (!sink) {
         return;
     }
-    // The device may be gone after a long pause, such as headphones that were taken off while the
-    // host was asleep. The game would stay silent until it is started again.
-    LOG_WARNING(Audio, "Could not restart the audio output, opening it again");
-    CreateSink();
+    if (paused) {
+        // Closed, not only stopped: the host can hold the device awake for a stream that is open
+        sink.reset();
+        sink = std::make_unique<NullSink>("");
+        return;
+    }
+    // The device can be a moment late when the host has only just woken up
+    constexpr int MOST_TRIES = 4;
+    for (int tries = 1;; tries++) {
+        CreateSink();
+        if (sink->IsOpen() || tries == MOST_TRIES) {
+            break;
+        }
+        LOG_WARNING(Audio, "Could not open the audio output again, try {}", tries);
+        std::this_thread::sleep_for(std::chrono::milliseconds{100});
+    }
 }
 
 Sink& DspInterface::GetSink() {

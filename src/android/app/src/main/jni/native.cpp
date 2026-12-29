@@ -48,6 +48,7 @@
 #include "core/frontend/camera/factory.h"
 #include "core/hle/service/am/am.h"
 #include "core/hle/service/fs/archive.h"
+#include "core/hle/service/mic/mic_u.h"
 #include "core/hle/service/nfc/nfc.h"
 #include "core/hw/unique_data.h"
 #include "core/loader/loader.h"
@@ -473,17 +474,19 @@ static Core::System::ResultStatus RunCitra(const std::string& filepath) {
                 }
             }
         } else {
-            // An output stream that plays, be it silence, keeps the device from going to sleep
+            // Audio streams that are open, be it for silence, keep the device from going to sleep
             system.DSP().SetOutputPaused(true);
+            Service::MIC::SetPaused(system, true);
             {
                 std::unique_lock pause_lock{paused_mutex};
                 running_cv.wait(pause_lock, [] { return !pause_emulation || stop_run; });
             }
             if (stop_run) {
-                // Do not play what is left in the queue on the way out
+                // Do not open the audio devices again on the way out
                 break;
             }
             system.DSP().SetOutputPaused(false);
+            Service::MIC::SetPaused(system, false);
             window->PollEvents();
         }
     }
@@ -995,7 +998,11 @@ jboolean JNICALL Java_org_citra_citra_1emu_utils_GpuDriverHelper_isAdrenoGpu(JNI
 // TODO(xperia64): ensure these cannot be called in an invalid state (e.g. after StopEmulation)
 void Java_org_citra_citra_1emu_NativeLibrary_unPauseEmulation([[maybe_unused]] JNIEnv* env,
                                                               [[maybe_unused]] jobject obj) {
-    pause_emulation = false;
+    {
+        // Not between the emulation thread's look at it and its going to sleep
+        std::scoped_lock lock{paused_mutex};
+        pause_emulation = false;
+    }
     Common::Hitches::NotePaused(false);
     running_cv.notify_all();
     auto* handler = InputManager::NDKMotionHandler();
@@ -1020,7 +1027,10 @@ void Java_org_citra_citra_1emu_NativeLibrary_stopEmulation([[maybe_unused]] JNIE
         // stop_run was already true
         return;
     }
-    pause_emulation = false;
+    {
+        std::scoped_lock lock{paused_mutex};
+        pause_emulation = false;
+    }
     if (window) {
         window->StopPresenting();
     }

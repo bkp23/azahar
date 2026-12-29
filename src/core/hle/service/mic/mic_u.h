@@ -20,6 +20,7 @@ public:
     ~MIC_U() override;
 
     void ReloadMic();
+    void SetPaused(bool paused);
 
     /// Transfers the live host AudioCore::Input stream from a previous MIC_U instance so
     /// Run-Ahead rollbacks do not tear down and reopen the OS microphone stream (~200 ms stall).
@@ -209,6 +210,10 @@ private:
 };
 
 void ReloadMic(Core::System& system);
+
+/// Closes the host's microphone while the emulation is paused, and opens it again afterwards.
+/// Emulation thread, between two calls of Core::System::RunLoop.
+void SetPaused(Core::System& system, bool paused);
 
 void InstallInterfaces(Core::System& system);
 

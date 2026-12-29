@@ -48,12 +48,8 @@ public:
      */
     virtual void PushSamples(const void* data, std::size_t num_samples) {}
 
-    /**
-     * Stops or restarts the host output stream, so that the host audio device can idle and the
-     * host can go to sleep.
-     * @return false if the stream could not be stopped or restarted
-     */
-    virtual bool SetPaused(bool paused) {
+    /// Whether the host's output stream was opened and started
+    virtual bool IsOpen() const {
         return true;
     }
 };

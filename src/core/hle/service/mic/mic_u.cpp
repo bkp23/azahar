@@ -2,7 +2,11 @@
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
 
+#include <atomic>
+#include <chrono>
 #include <span>
+#include <thread>
+#include <utility>
 #include <boost/serialization/weak_ptr.hpp>
 #include "audio_core/input.h"
 #include "audio_core/input_details.h"
@@ -391,6 +395,34 @@ struct MIC_U::Impl {
         change_mic_impl_requested.store(false);
     }
 
+    /// Closes the host's microphone if the application samples it, or opens it again. As far as
+    /// the application is concerned it samples all along. No emulated time passes in between.
+    void SetPaused(bool paused) {
+        if (paused) {
+            if (mic && mic->IsSampling()) {
+                mic->StopSampling();
+                sampling_paused = true;
+            }
+            return;
+        }
+        if (!std::exchange(sampling_paused, false)) {
+            return;
+        }
+        if (change_mic_impl_requested) {
+            CreateMic();
+        }
+        // The device can be a moment late when the host has only just woken up
+        constexpr int MOST_TRIES = 4;
+        for (int tries = 1;; tries++) {
+            StartSampling();
+            if (mic->IsSampling() || tries == MOST_TRIES) {
+                break;
+            }
+            LOG_WARNING(Service_MIC, "Could not open the microphone again, try {}", tries);
+            std::this_thread::sleep_for(std::chrono::milliseconds{100});
+        }
+    }
+
     std::atomic<bool> change_mic_impl_requested = false;
     std::shared_ptr<Kernel::Event> buffer_full_event;
     Core::TimingEventType* buffer_write_event = nullptr;
@@ -404,6 +436,8 @@ struct MIC_U::Impl {
     State state{};
     Encoding encoding{};
     bool run_ahead_desired_sampling = false;
+    /// Sampling was stopped by SetPaused, and not by the application
+    bool sampling_paused = false;
 
 private:
     template <class Archive>
@@ -532,6 +566,10 @@ void MIC_U::ReloadMic() {
     impl->change_mic_impl_requested.store(true);
 }
 
+void MIC_U::SetPaused(bool paused) {
+    impl->SetPaused(paused);
+}
+
 void MIC_U::MoveMicFrom(MIC_U& other) {
     impl->mic = std::move(other.impl->mic);
     const bool was_sampling = impl->mic && impl->mic->IsSampling();
@@ -574,6 +612,14 @@ void ReloadMic(Core::System& system) {
     if (!micu)
         return;
     micu->ReloadMic();
+}
+
+void SetPaused(Core::System& system, bool paused) {
+    auto micu = system.ServiceManager().GetService<Service::MIC::MIC_U>("mic:u");
+    if (!micu) {
+        return;
+    }
+    micu->SetPaused(paused);
 }
 
 void InstallInterfaces(Core::System& system) {
