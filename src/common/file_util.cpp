@@ -1499,7 +1499,16 @@ u64 IOFile::Tell() const {
 }
 
 bool IOFile::Flush() {
-    if (!IsOpen() || 0 != FFLUSH(m_file))
+    if (!IsOpen()) {
+        m_good = false;
+        return m_good;
+    }
+    // A file that is only read has nothing to write out. Trying to is an error up to Android 16,
+    // which would have every read after it fail.
+    if (openmode.find_first_of("wa+") == std::string::npos) {
+        return m_good;
+    }
+    if (0 != FFLUSH(m_file))
         m_good = false;
 
     return m_good;

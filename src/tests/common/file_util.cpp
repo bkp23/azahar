@@ -82,6 +82,39 @@ TEST_CASE("IOFile IsGood and Sync", "[common]") {
     std::filesystem::remove_all(dir);
 }
 
+#if defined(__linux__)
+TEST_CASE("IOFile flush of a file that is only read leaves it readable", "[common]") {
+    const std::string path =
+        (std::filesystem::temp_directory_path() / "azahar_read_only_flush.bin").string();
+    const std::string content(64, 'a');
+    REQUIRE(FileUtil::WriteStringToFile(false, path, content) == content.size());
+
+    FileUtil::IOFile file{path, "rb"};
+    REQUIRE(file.IsOpen());
+    char c{};
+    REQUIRE(file.ReadBytes(&c, 1) == 1);
+
+    // fflush fails with EBADF for such a file up to Android 16. Here it does with the descriptor
+    // gone for as long as the call takes.
+    const int fd = file.GetFd();
+    const int kept = dup(fd);
+    REQUIRE(kept >= 0);
+    REQUIRE(close(fd) == 0);
+    const bool flushed = file.Flush();
+    REQUIRE(dup2(kept, fd) == fd);
+    REQUIRE(close(kept) == 0);
+
+    REQUIRE(flushed);
+    REQUIRE(file.IsGood());
+    REQUIRE(file.Seek(10, SEEK_SET));
+    REQUIRE(file.ReadBytes(&c, 1) == 1);
+    REQUIRE(c == 'a');
+
+    REQUIRE(file.Close());
+    REQUIRE(FileUtil::Delete(path));
+}
+#endif
+
 TEST_CASE("ZstdIStreamBuf detects corruption, truncation, and IO errors", "[common]") {
     std::vector<u8> raw(64 * 1024);
     for (std::size_t i = 0; i < raw.size(); ++i) {
