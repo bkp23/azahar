@@ -1185,6 +1185,8 @@ void RasterizerVulkan::DrawTriangles(const VideoCore::DrawHints& hints) {
     pipeline_cache.UseTrivialGeometryShader();
 
     Draw(false, false, hints);
+    // Here, as Draw can return early
+    vertex_batch.clear();
     stand_in_cpu_draw = false;
     waiting_cpu_batch = false;
 }
@@ -1913,7 +1915,6 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed, const VideoCore::D
         draws_not_drawn++;
     }
 
-    vertex_batch.clear();
     CITRA_FRAME_DUMP_GPU_TIME_OF_DRAW(scheduler);
     return succeeded;
 }
