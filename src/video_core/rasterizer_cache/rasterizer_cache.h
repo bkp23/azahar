@@ -2783,8 +2783,18 @@ void RasterizerCache<T>::InvalidateRegion(PAddr addr, u32 size, SurfaceId region
             // As it was: invalid there already, and not gone, so not invalid throughout
             return;
         }
+        // A pack's picture stands for the whole texture. With a part of that written anew it is
+        // a picture of something else, and the texture has to be looked up again.
+        const bool is_custom = surface.IsCustom();
+        if (is_custom) {
+            // What it has the newest of outside of the range would be lost with it
+            const PAddr interval_start = boost::icl::first(interval);
+            const PAddr interval_end = boost::icl::last_next(interval);
+            WriteBack(surface.addr, interval_start - surface.addr, surface_id);
+            WriteBack(interval_end, surface.end - interval_end, surface_id);
+        }
         surface.MarkInvalid(interval);
-        if (!surface.IsFullyInvalid()) {
+        if (!surface.IsFullyInvalid() && !is_custom) {
             return;
         }
         remove_surfaces.push_back(surface_id);
@@ -2984,6 +2994,12 @@ void RasterizerCache<T>::InvalidateRows(PAddr addr, u32 row_size, u32 row_stride
         if (boost::icl::is_empty(within)) {
             return;
         }
+        // (A pack's picture is of no more use with some of its rows written: InvalidateRegion.
+        // The rows are the owner's by now, so this writes back only what lies around them.)
+        const bool is_custom = surface.IsCustom();
+        if (is_custom) {
+            WriteBack(surface.addr, surface.size, surface_id);
+        }
         // The rows are not valid in any other surface
         RowWalk theirs{};
         SurfaceRegions& invalid = surface.invalid_regions;
@@ -3018,7 +3034,7 @@ void RasterizerCache<T>::InvalidateRows(PAddr addr, u32 row_size, u32 row_stride
             return;
         }
         surface.modification_tick++;
-        if (surface.IsFullyInvalid()) {
+        if (is_custom || surface.IsFullyInvalid()) {
             remove_surfaces.push_back(surface_id);
         }
     });
