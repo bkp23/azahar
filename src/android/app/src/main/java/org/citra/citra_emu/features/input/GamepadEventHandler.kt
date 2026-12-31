@@ -18,6 +18,7 @@ import org.citra.citra_emu.features.settings.utils.SettingsFile
 import org.citra.citra_emu.utils.ComboHelper
 import org.citra.citra_emu.utils.EmulationLifecycleUtil
 import org.citra.citra_emu.utils.Log
+import org.citra.citra_emu.utils.ObsoleteSavestates
 import org.citra.citra_emu.utils.TurboHelper
 
 class GamepadEventHandler(
@@ -180,6 +181,13 @@ class GamepadEventHandler(
             }
 
             Hotkey.QUICKLOAD.button -> {
+                val savestates = NativeLibrary.getSavestateInfo().orEmpty()
+                if (savestates.any { it.slot == NativeLibrary.QUICKSAVE_SLOT && it.obsolete }) {
+                    ObsoleteSavestates.show(context, savestates) {
+                        NativeLibrary.deleteObsoleteSavestates()
+                    }
+                    return true
+                }
                 val wasLoaded = NativeLibrary.loadStateIfAvailable(NativeLibrary.QUICKSAVE_SLOT)
                 val stringRes = if (wasLoaded) {
                     R.string.loading

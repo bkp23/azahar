@@ -52,8 +52,9 @@ public:
         /// layout changes so routine Azahar RF releases never trigger false-positive warnings.
         /// Azahar RF itself counts from 1. The layout of this branch is another one, so it has
         /// numbers of its own: raise SaveStateFormatVersion when it changes.
+        static constexpr std::uint16_t OWN_SCHEMA_BASE = 1000;
         static constexpr std::uint16_t CURRENT_SCHEMA_VERSION =
-            1000 + SaveStateFormatVersion;
+            OWN_SCHEMA_BASE + SaveStateFormatVersion;
 
         /// Lower bound (inclusive) of the 4-digit mainline Azahar release series (e.g. 2120.x)
         /// used to positively identify foreign mainline release headers without matching legacy

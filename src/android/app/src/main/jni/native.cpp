@@ -1415,6 +1415,8 @@ static jobjectArray BuildSavestateInfoArray(JNIEnv* env,
     const auto risk_flags_field = env->GetFieldID(savestate_info_class, "riskFlags", "I");
     const auto warning_summary_field =
         env->GetFieldID(savestate_info_class, "warningSummary", "Ljava/lang/String;");
+    const auto obsolete_field = env->GetFieldID(savestate_info_class, "obsolete", "Z");
+    const auto file_size_field = env->GetFieldID(savestate_info_class, "fileSize", "J");
 
     const jobjectArray array =
         env->NewObjectArray(static_cast<jsize>(savestates.size()), savestate_info_class, nullptr);
@@ -1427,6 +1429,9 @@ static jobjectArray BuildSavestateInfoArray(JNIEnv* env,
         env->SetIntField(object, risk_flags_field, static_cast<jint>(savestates[i].risk_flags));
         env->SetObjectField(object, warning_summary_field,
                             ToJString(env, savestates[i].warning_summary));
+        env->SetBooleanField(object, obsolete_field,
+                             Core::IsObsolete(savestates[i]) ? JNI_TRUE : JNI_FALSE);
+        env->SetLongField(object, file_size_field, static_cast<jlong>(savestates[i].file_size));
 
         env->SetObjectArrayElement(array, i, object);
     }
@@ -1456,6 +1461,30 @@ jobjectArray Java_org_citra_citra_1emu_NativeLibrary_getSavestateInfoForTitle(
     }
     const auto savestates = Core::ListSaveStates(static_cast<u64>(title_id), 0);
     return BuildSavestateInfoArray(env, savestates);
+}
+
+jint Java_org_citra_citra_1emu_NativeLibrary_deleteObsoleteSavestates(
+    [[maybe_unused]] JNIEnv* env, [[maybe_unused]] jobject obj) {
+    const Core::System& system{Core::System::GetInstance()};
+    if (!system.IsPoweredOn()) {
+        return 0;
+    }
+
+    u64 title_id;
+    if (system.GetAppLoader().ReadProgramId(title_id) != Loader::ResultStatus::Success) {
+        return 0;
+    }
+
+    return static_cast<jint>(
+        Core::DeleteObsoleteSaveStates(title_id, system.Movie().GetCurrentMovieID()));
+}
+
+jint Java_org_citra_citra_1emu_NativeLibrary_deleteObsoleteSavestatesForTitle(
+    [[maybe_unused]] JNIEnv* env, [[maybe_unused]] jobject obj, jlong title_id) {
+    if (title_id == 0) {
+        return 0;
+    }
+    return static_cast<jint>(Core::DeleteObsoleteSaveStates(static_cast<u64>(title_id), 0));
 }
 
 void Java_org_citra_citra_1emu_NativeLibrary_setStartupLoadStateSlot(

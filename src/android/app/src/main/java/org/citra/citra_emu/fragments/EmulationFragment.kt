@@ -85,6 +85,7 @@ import org.citra.citra_emu.utils.EmulationMenuSettings
 import org.citra.citra_emu.utils.GameHelper
 import org.citra.citra_emu.utils.GameIconUtils
 import org.citra.citra_emu.utils.Log
+import org.citra.citra_emu.utils.ObsoleteSavestates
 import org.citra.citra_emu.utils.TurboHelper
 import org.citra.citra_emu.utils.ViewUtils
 import org.citra.citra_emu.viewmodel.EmulationViewModel
@@ -712,7 +713,11 @@ class EmulationFragment :
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
-                        if (info != null && info.riskFlags != 0) {
+                        if (info != null && info.obsolete) {
+                            ObsoleteSavestates.show(requireContext(), savestates.orEmpty()) {
+                                NativeLibrary.deleteObsoleteSavestates()
+                            }
+                        } else if (info != null && info.riskFlags != 0) {
                             showRiskySavestateDialog(info) { doLoad(true) }
                         } else {
                             doLoad(false)

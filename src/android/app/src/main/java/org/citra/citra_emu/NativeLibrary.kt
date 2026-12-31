@@ -762,6 +762,11 @@ object NativeLibrary {
 
     external fun getSavestateInfoForTitle(titleId: Long): Array<SaveStateInfo>?
 
+    /** Deletes the running game's [SaveStateInfo.obsolete] save states, and returns how many */
+    external fun deleteObsoleteSavestates(): Int
+
+    external fun deleteObsoleteSavestatesForTitle(titleId: Long): Int
+
     external fun setStartupLoadStateSlot(slot: Int)
 
     external fun setStartupLoadStateForce(allowRisky: Boolean)
@@ -1183,6 +1188,10 @@ object NativeLibrary {
         var time: Date? = null
         var riskFlags = 0
         var warningSummary = ""
+
+        /** Made by an older version, in a format that is no longer loaded */
+        var obsolete = false
+        var fileSize = 0L
     }
 
     /**

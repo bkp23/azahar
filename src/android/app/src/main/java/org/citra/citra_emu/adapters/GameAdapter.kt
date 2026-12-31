@@ -605,7 +605,13 @@ class GameAdapter(
                             )
                             view.findNavController().navigate(action)
                         }
-                        if (chosen.riskFlags != 0) {
+                        if (chosen.obsolete) {
+                            ObsoleteSavestates.show(context, savestates.toTypedArray()) {
+                                // What the sheet lists is out of date then
+                                bottomSheetDialog.dismiss()
+                                NativeLibrary.deleteObsoleteSavestatesForTitle(game.titleId)
+                            }
+                        } else if (chosen.riskFlags != 0) {
                             val reason = chosen.warningSummary.ifEmpty {
                                 context.getString(R.string.savestate_risk_default_reason)
                             }

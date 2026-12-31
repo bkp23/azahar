@@ -5,6 +5,7 @@
 // Save and load the parts of a save state whose layout Run-Ahead changed, in both the current
 // layout and, where loading converts the data, the previous one.
 
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <sstream>
@@ -17,6 +18,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include <fmt/format.h>
 #include "audio_core/hle/source.h"
 #include "common/archives.h"
 #include "common/file_util.h"
@@ -315,6 +317,68 @@ TEST_CASE("Save states of another format are refused", "[core][savestate]") {
         const auto info = Core::GetSaveStateInfo(0, 0, 1);
         CHECK(info.status != Status::BuildMismatch);
     }
+}
+
+TEST_CASE("Only obsolete save states of the one title are deleted", "[core][savestate]") {
+    constexpr u32 current = 5;
+    constexpr u32 metadata = 0x46525A41;
+    const StateFile dir{0, {}};
+    std::filesystem::remove(dir.dir / "0000000000000000.01.cst");
+    const auto name = [&](u64 title, u32 slot, const std::string& movie = "") {
+        return dir.dir / fmt::format("{:016X}{}.{:02d}.cst", title, movie, slot);
+    };
+    // A save state file with nothing in it but what tells its format
+    const auto put = [&](const std::filesystem::path& to, u64 title, u32 format, u16 schema = 0) {
+        std::vector<u8> data(256 + 100);
+        std::memcpy(data.data(), "CST\x1B", 4);
+        std::memcpy(data.data() + 4, &title, sizeof(title));
+        std::memcpy(data.data() + 88, &format, sizeof(format));
+        const u16 meta_version = schema != 0 ? 1 : 0;
+        std::memcpy(data.data() + 92, &meta_version, sizeof(meta_version));
+        std::memcpy(data.data() + 94, &schema, sizeof(schema));
+        FileUtil::IOFile file{to.string(), "wb"};
+        REQUIRE(file.WriteBytes(data.data(), data.size()) == data.size());
+    };
+
+    // Obsolete: older numbers of this branch, with and without metadata
+    put(name(7, 0), 7, metadata, 1000 + current - 1);
+    put(name(7, 1), 7, 1);
+    put(name(7, 11), 7, metadata, 1001);
+    // To be left alone: the current format, a newer one, one from before there was a number (or of
+    // base Azahar), Azahar RF's, one of a file that says it is another title's, and a damaged one
+    put(name(7, 2), 7, metadata, 1000 + current);
+    put(name(7, 3), 7, metadata, 1000 + current + 1);
+    put(name(7, 4), 7, 0);
+    put(name(7, 5), 7, metadata, 1);
+    put(name(7, 6), 8, metadata, 1001);
+    REQUIRE(FileUtil::WriteStringToFile(false, name(7, 7).string(), "CST") == 3);
+    put(name(7, 8), 7, current);
+    // Another title's, and those of a movie
+    put(name(8, 1), 8, metadata, 1001);
+    put(name(7, 1, ".movie0000000000000009"), 7, metadata, 1001);
+
+    const auto listed = Core::ListSaveStates(7, 0);
+    const auto obsolete = [&](const auto& info) { return Core::IsObsolete(info, current); };
+    REQUIRE(std::ranges::count_if(listed, obsolete) == 3);
+    for (const auto& info : listed) {
+        CHECK(info.file_size == 356);
+    }
+
+    REQUIRE(Core::DeleteObsoleteSaveStates(7, 0, current) == 3);
+    for (const u32 slot : {0, 1, 11}) {
+        CHECK_FALSE(std::filesystem::exists(name(7, slot)));
+    }
+    for (const u32 slot : {2, 3, 4, 5, 6, 7, 8}) {
+        CAPTURE(slot);
+        CHECK(std::filesystem::exists(name(7, slot)));
+    }
+    CHECK(std::filesystem::exists(name(8, 1)));
+    CHECK(std::filesystem::exists(name(7, 1, ".movie0000000000000009")));
+    CHECK(Core::DeleteObsoleteSaveStates(7, 0, current) == 0);
+
+    // None of the present format or of an unknown one is ever taken for obsolete
+    CHECK_FALSE(Core::IsObsolete(Core::SaveStateInfo{.own_format = Core::SaveStateFormatVersion}));
+    CHECK_FALSE(Core::IsObsolete(Core::SaveStateInfo{}));
 }
 
 TEST_CASE("An audio source plays on the same after a save state load", "[core][savestate]") {

@@ -734,6 +734,22 @@
     <string name="savestate_risk_dialog_message">This save state may cause instability or crashes:\n\n%1$s\n\nIf possible, use an in-game save instead. Load it anyway at your own risk?</string>
     <string name="savestate_risk_default_reason">This save state was created under a different build or configuration.</string>
     <string name="savestate_load_anyway">Load anyway</string>
+    <string name="savestate_obsolete_title">This save state is from an older version</string>
+    <string name="savestate_obsolete_message">It can\'t be loaded in this version. Load your in-game save first and check that your progress is there. To recover progress from this save state, you would need the older version of Azahar.</string>
+    <plurals name="savestate_obsolete_count">
+        <item quantity="one">You have %1$d outdated save state for this game (%2$s).</item>
+        <item quantity="other">You have %1$d outdated save states for this game (%2$s).</item>
+    </plurals>
+    <string name="savestate_obsolete_keep">Keep</string>
+    <plurals name="savestate_obsolete_delete">
+        <item quantity="one">Delete it</item>
+        <item quantity="other">Delete all %1$d</item>
+    </plurals>
+    <plurals name="savestate_obsolete_deleted">
+        <item quantity="one">Deleted %1$d save state</item>
+        <item quantity="other">Deleted %1$d save states</item>
+    </plurals>
+    <string name="savestate_obsolete_not_deleted">No save states were deleted</string>
 
     <!-- Software Keyboard -->
     <string name="software_keyboard">Software Keyboard</string>

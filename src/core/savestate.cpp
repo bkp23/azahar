@@ -183,6 +183,20 @@ static u32 PreMetadataFormat(const CSTHeader& header) {
     return format;
 }
 
+/// See SaveStateInfo::own_format
+static u32 OwnFormat(const CSTHeader& header) {
+    using Thresholds = SaveStateCompatibilityPolicy::Thresholds;
+    if (!HasAzrfMeta(header)) {
+        return PreMetadataFormat(header);
+    }
+    const u16 schema_version = header.azrf_meta.schema_version;
+    if (header.azrf_meta.meta_version != Thresholds::META_VERSION ||
+        schema_version <= Thresholds::OWN_SCHEMA_BASE) {
+        return 0;
+    }
+    return schema_version - Thresholds::OWN_SCHEMA_BASE;
+}
+
 static u64 SteadyNowMs() {
     return static_cast<u64>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                 std::chrono::steady_clock::now().time_since_epoch())
@@ -231,6 +245,7 @@ static bool ValidateSaveState(const CSTHeader& header, SaveStateInfo& info, u64 
         return false;
     }
     info.time = header.time;
+    info.own_format = OwnFormat(header);
 
     if (header.program_id != program_id) {
         LOG_WARNING(Core, "Save state file isn't for the current game {}", path);
@@ -316,7 +331,8 @@ std::vector<SaveStateInfo> ListSaveStates(u64 program_id, u64 movie_id) {
             continue;
         }
         CSTHeader header;
-        if (file.GetSize() < sizeof(header)) {
+        info.file_size = file.GetSize();
+        if (info.file_size < sizeof(header)) {
             LOG_ERROR(Core, "File too small {}", path);
             continue;
         }
@@ -348,7 +364,8 @@ SaveStateInfo GetSaveStateInfo(u64 program_id, u64 movie_id, u32 slot) {
         return info;
     }
     CSTHeader header;
-    if (file.GetSize() < sizeof(header)) {
+    info.file_size = file.GetSize();
+    if (info.file_size < sizeof(header)) {
         LOG_ERROR(Core, "File too small {}", path);
         return info;
     }
@@ -360,6 +377,26 @@ SaveStateInfo GetSaveStateInfo(u64 program_id, u64 movie_id, u32 slot) {
         info.slot = slot;
     }
     return info;
+}
+
+u32 DeleteObsoleteSaveStates(u64 program_id, u64 movie_id, u32 current) {
+    u32 deleted = 0;
+    for (u32 slot = 0; slot <= SaveStateSlotCount; ++slot) {
+        const auto info = GetSaveStateInfo(program_id, movie_id, slot);
+        // (No such slot is given back for a file that is missing, damaged or another title's)
+        if (info.slot != slot || !IsObsolete(info, current)) {
+            continue;
+        }
+        const auto path = GetSaveStatePath(program_id, movie_id, slot);
+        if (!FileUtil::Delete(path)) {
+            LOG_ERROR(Core, "Could not delete obsolete save state {}", path);
+            continue;
+        }
+        LOG_INFO(Core, "Deleted obsolete save state {} (format {}, now {})", path, info.own_format,
+                 current);
+        deleted++;
+    }
+    return deleted;
 }
 
 void System::SaveState(u32 slot) const {
