@@ -1057,6 +1057,33 @@ TEST_CASE("PICA200 ETC1 differential overflow wraps mod 32 and avoids ETC2 modes
     REQUIRE(out3 == b3);
 }
 
+TEST_CASE("Shadow rendering keeps helper invocations out of the compare and swap loop",
+          "[video_core]") {
+    using namespace Pica::Shader;
+    using namespace Pica::Shader::Generator;
+
+    Profile profile{};
+    profile.has_separable_shaders = 1;
+    profile.is_vulkan = 1;
+    UserConfig user{};
+    Pica::RegsInternal regs{};
+    regs.lighting.disable.Assign(1);
+    regs.framebuffer.output_merger.fragment_operation_mode.Assign(
+        Pica::FramebufferRegs::FragmentOperationMode::Shadow);
+
+    const std::string loop = GLSL::GenerateFragmentShader(FSConfig{regs}, user, profile);
+    const auto guard = loop.find("if (!IS_HELPER_INVOCATION)");
+    REQUIRE(guard != std::string::npos);
+    REQUIRE(loop.find("#define IS_HELPER_INVOCATION gl_HelperInvocation") < guard);
+    REQUIRE(loop.find("imageAtomicCompSwap") > guard);
+
+    // With an interlock there is no loop
+    profile.has_fragment_shader_interlock = 1;
+    const std::string locked = GLSL::GenerateFragmentShader(FSConfig{regs}, user, profile);
+    REQUIRE(locked.find("beginInvocationInterlock()") != std::string::npos);
+    REQUIRE(locked.find("IS_HELPER_INVOCATION") == std::string::npos);
+}
+
 TEST_CASE("PICA200 fragment shader accuracy: Dot3 alpha, 128-centered bump, ProcTex RMax",
           "[video_core]") {
     using namespace Pica::Shader;
